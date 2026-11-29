@@ -1,3 +1,12 @@
+# Connector icons (29 Nov 2026)
+
+Claude and ChatGPT show a logo in the connector list when `initialize` returns `serverInfo.icons`.
+
+- The Linki server, and Linki Review, send `icons` and `websiteUrl`. The icons are absolute URLs on the request origin: `/icon-512.png` (512×512 PNG), `/apple-touch-icon.png` (180×180 PNG), and `/favicon.svg`.
+- `/favicon.ico` returns that 512 PNG with `Content-Type: image/png`. `/favicon.svg` is still the SVG. `robots.txt` still allows `/favicon.ico`.
+
+No database change.
+
 # Consent page (26 Nov 2026)
 
 Allow on the approval page was dying in Chrome. The page sent `form-action 'self'`, and Chrome (and Safari) apply that rule to the redirect after the form POST, so the jump to ChatGPT or Claude never happened. A second click then found the one-time approval already used and showed a 403.
