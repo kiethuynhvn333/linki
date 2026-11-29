@@ -12,6 +12,7 @@ const PNG_ASSETS = {
   '/apple-touch-icon.png': appleTouchIcon,
   '/icon-512.png': icon512,
   '/icon.png': icon512,
+  '/favicon.ico': icon512,
 };
 
 const GA_ID = 'G-MEBVJJ00K8'; // set to '' to disable Google Analytics on Linki's pages
@@ -95,7 +96,8 @@ const REVIEW_WORKFLOW = [
 ];
 
 // The Linki mark: a white cursor on a cobalt tile, with the pink and mustard
-// shapes of the hero card. The header logo and the favicon are this one SVG.
+// shapes of the hero card. The header logo and /favicon.svg are this one SVG.
+// /favicon.ico is the 512 PNG, so a browser that asks for an ico still gets the mark.
 const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><clipPath id="lt"><rect width="32" height="32" rx="9"/></clipPath></defs><g clip-path="url(#lt)"><rect width="32" height="32" fill="#2665D6"/><circle cx="9" cy="32.5" r="6.5" fill="#D2A72A"/><rect x="20" y="21" width="18" height="18" rx="5" fill="#E9C0E9" transform="rotate(18 29 30)"/></g><path d="M9 7.5 23.5 14l-6.8 2.4-2.5 6.8z" fill="#fff" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>';
 
 // Search engines may read the homepage, with or without a query, and the share
@@ -203,7 +205,7 @@ const worker = {
       if (path === '/mcp') return mcpBearer(request, env, url);
       if (path === '/mcp/reset') return resetMcp(request, env, url);
       if (path.startsWith('/mcp/')) return mcpEndpoint(request, env, url);
-      if (path === '/favicon.svg' || path === '/favicon.ico') return new Response(LOGO_SVG, { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' } });
+      if (path === '/favicon.svg') return new Response(LOGO_SVG, { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' } });
       if (path === '/icon.svg') return new Response(iconSvg, { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' } });
       // Brand images. These are not short links, so a fetch is never counted as a click.
       if (PNG_ASSETS[path] && method === 'GET') return pngResponse(PNG_ASSETS[path]);
@@ -1725,7 +1727,7 @@ async function mcpPost(request, env, url, ownerId, cors) {
   const parsed = await readRpcRequest(request, cors);
   if (parsed.response) return parsed.response;
   const { msg, id } = parsed;
-  if (msg.method === 'initialize') return rpcResult(id, initializeResult(msg.params), cors);
+  if (msg.method === 'initialize') return rpcResult(id, initializeResult(msg.params, url.origin), cors);
   if (msg.method === 'ping') return rpcResult(id, {}, cors);
   if (msg.method === 'tools/list') return rpcResult(id, { tools: MCP_TOOLS }, cors);
   if (msg.method === 'tools/call') {
@@ -1744,11 +1746,27 @@ function negotiateProtocol(params) {
   return MCP_PROTOCOL_VERSIONS.includes(requested) ? requested : MCP_PROTOCOL_VERSION;
 }
 
-function initializeResult(params) {
+// Claude and ChatGPT read these on initialize and show them in the connector list.
+// /icon.png is the same 512 PNG as /icon-512.png, so it is not listed twice.
+function serverIcons(origin) {
+  return [
+    { src: `${origin}/icon-512.png`, mimeType: 'image/png', sizes: ['512x512'] },
+    { src: `${origin}/apple-touch-icon.png`, mimeType: 'image/png', sizes: ['180x180'] },
+    { src: `${origin}/favicon.svg`, mimeType: 'image/svg+xml', sizes: ['any'] },
+  ];
+}
+
+function initializeResult(params, origin) {
   return {
     protocolVersion: negotiateProtocol(params),
     capabilities: { tools: {} },
-    serverInfo: { name: 'Linki', title: 'Linki', version: '0.4.0' },
+    serverInfo: {
+      name: 'Linki',
+      title: 'Linki',
+      version: '0.4.0',
+      websiteUrl: origin,
+      icons: serverIcons(origin),
+    },
     instructions: mcpInstructions(clientElicitation(params)),
   };
 }
@@ -4125,11 +4143,17 @@ const REVIEW_MCP_TOOLS = [
   },
 ];
 
-function reviewInitialize(params) {
+function reviewInitialize(params, origin) {
   return {
     protocolVersion: negotiateProtocol(params),
     capabilities: { tools: {} },
-    serverInfo: { name: 'Linki Review', title: 'Linki Review', version: '0.1.0' },
+    serverInfo: {
+      name: 'Linki Review',
+      title: 'Linki Review',
+      version: '0.1.0',
+      websiteUrl: origin,
+      icons: serverIcons(origin),
+    },
     instructions: `${REVIEW_ABOUT} Repository: ${REPO_URL}. ${REVIEW_WORKFLOW.join(' ')}`,
   };
 }
@@ -4168,7 +4192,7 @@ async function reviewMcpPost(request, env, url, cors) {
   const parsed = await readRpcRequest(request, cors);
   if (parsed.response) return parsed.response;
   const { msg, id } = parsed;
-  if (msg.method === 'initialize') return rpcResult(id, reviewInitialize(msg.params), cors);
+  if (msg.method === 'initialize') return rpcResult(id, reviewInitialize(msg.params, url.origin), cors);
   if (msg.method === 'ping') return rpcResult(id, {}, cors);
   if (msg.method === 'tools/list') return rpcResult(id, { tools: REVIEW_MCP_TOOLS }, cors);
   if (msg.method === 'tools/call') {

@@ -755,11 +755,18 @@ test('the tab title is the headline, and every page links the cursor favicon', a
 test('the header logo and the favicon are the same drawing', async () => {
   const html = await (await request('/')).text();
   const logo = html.match(/<a class="brand" href="\/">(<svg.*?<\/svg>)Linki<\/a>/)[1];
-  for (const path of ['/favicon.svg', '/favicon.ico']) {
-    const res = await request(path);
-    assert.equal(res.headers.get('Content-Type'), 'image/svg+xml');
-    assert.equal(await res.text(), logo.replace(' aria-hidden="true"', ''), path);
-  }
+  const svg = await request('/favicon.svg');
+  assert.equal(svg.headers.get('Content-Type'), 'image/svg+xml');
+  assert.equal(await svg.text(), logo.replace(' aria-hidden="true"', ''));
+
+  const ico = await request('/favicon.ico');
+  assert.equal(ico.status, 200);
+  assert.equal(ico.headers.get('Content-Type'), 'image/png');
+  const icon = await request('/icon-512.png');
+  assert.equal(Buffer.compare(Buffer.from(await ico.arrayBuffer()), Buffer.from(await icon.arrayBuffer())), 0);
+  const robots = await (await request('/robots.txt')).text();
+  assert.equal(robotsAllows(robots, '*', '/favicon.ico'), true);
+  assert.equal(robotsAllows(robots, '*', '/favicon.svg'), true);
 });
 
 test('a staging copy (NOINDEX set) tells search engines to stay away', async () => {
@@ -1744,6 +1751,58 @@ test('initialize tells every client to ask once, and elicitation uses the same w
   assert.match(tools.find((tool) => tool.name === 'clicks_summary').description, /days defaults to 7/);
   const removed = await rpc(token, 'tools/call', { name: 'delete_campaign', arguments: { name: 'spring-sale' } });
   assert.equal(removed.json.error.message, 'Unknown tool');
+});
+
+test('initialize lists connector icons at https URLs that resolve', async () => {
+  const { token } = await connector();
+  const icons = [
+    { src: `${ORIGIN}/icon-512.png`, mimeType: 'image/png', sizes: ['512x512'] },
+    { src: `${ORIGIN}/apple-touch-icon.png`, mimeType: 'image/png', sizes: ['180x180'] },
+    { src: `${ORIGIN}/favicon.svg`, mimeType: 'image/svg+xml', sizes: ['any'] },
+  ];
+  const init = await rpc(token, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+  assert.equal(init.status, 200);
+  assert.equal(init.json.result.protocolVersion, '2025-11-25');
+  assert.deepEqual(init.json.result.capabilities, { tools: {} });
+  assert.deepEqual(init.json.result.serverInfo, {
+    name: 'Linki',
+    title: 'Linki',
+    version: '0.4.0',
+    websiteUrl: ORIGIN,
+    icons,
+  });
+  for (const icon of icons) {
+    assert.match(icon.src, /^https:\/\/linki\.test\//);
+    const res = await request(new URL(icon.src).pathname);
+    assert.equal(res.status, 200, icon.src);
+    assert.equal(res.headers.get('Content-Type'), icon.mimeType, icon.src);
+    if (icon.mimeType === 'image/png') {
+      const [width, height] = icon.sizes[0].split('x').map(Number);
+      assert.deepEqual(pngSize(await res.arrayBuffer()), { width, height }, icon.src);
+    } else {
+      assert.match(await res.text(), /^<svg/);
+    }
+  }
+
+  const review = await reviewRequest(`/mcp-review/${REVIEW_KEY}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {} },
+    }),
+    headers: { 'Content-Type': 'application/json' },
+  });
+  assert.equal(review.status, 200);
+  const reviewInfo = (await review.json()).result.serverInfo;
+  assert.deepEqual(reviewInfo, {
+    name: 'Linki Review',
+    title: 'Linki Review',
+    version: '0.1.0',
+    websiteUrl: ORIGIN,
+    icons,
+  });
 });
 
 test('UTM tags merge in order, stay encoded, and default utm_content to the slug', async () => {
