@@ -791,6 +791,13 @@ function ldBlocks(html) {
   );
 }
 
+// Visible copy only. Head metadata and JSON-LD scripts are not part of the page body.
+function visibleBody(html) {
+  const start = html.indexOf('<body');
+  const end = html.lastIndexOf('</body>');
+  return html.slice(start, end < 0 ? html.length : end).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+}
+
 function ldTypes(html) {
   const types = [];
   for (const block of ldBlocks(html)) {
@@ -799,22 +806,31 @@ function ldTypes(html) {
   return types.sort();
 }
 
-test('the home page quotes what Linki is, and keeps the rest of the page quiet', async () => {
+test('the home page no longer shows the definition, and keeps the share data', async () => {
   const res = await request('/');
   const html = await res.text();
   const sentence = 'Linki (linki.ing) is a free URL shortener that needs no account';
-  assert.equal(html.split(sentence).length - 1, 1);
+  assert.equal(visibleBody(html).includes(sentence), false);
   const lede = html.indexOf('class="lede"');
-  const note = html.indexOf(sentence);
   const form = html.indexOf('<form method="post" action="/create"');
-  assert.ok(lede < note && note < form);
+  assert.ok(lede !== -1 && form !== -1 && lede < form);
+  assert.doesNotMatch(html.slice(lede, form), /<p class="note"/);
+  assert.match(html, /<nav><a class="pill" href="\/links">Your links<\/a><\/nav>/);
   assert.match(html, /<footer class="sitefoot">.*<a href="\/faq">FAQ<\/a><a href="\/vi">Tiếng Việt<\/a><\/footer>/);
   assert.doesNotMatch(html, /href="\/vs\/bitly"/);
   assert.doesNotMatch(html, /Is there a free Bitly alternative/);
   assert.doesNotMatch(html, /<details/);
   assert.deepEqual(ldTypes(html), ['Organization', 'SoftwareApplication', 'WebSite']);
+  const graph = ldBlocks(html).flatMap((block) => block['@graph'] || []);
+  assert.ok(graph.some((node) => node['@type'] === 'Organization' && node.name === 'Linki'));
+  const app = graph.find((node) => node['@type'] === 'SoftwareApplication');
+  assert.equal(
+    app.description,
+    'Free URL shortener with no account. Choose a custom name after linki.ing/, see daily clicks, no ads, no paid plan, links that do not expire.'
+  );
   assert.equal((html.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 3);
   assert.match(html, /<meta property="og:locale" content="en_US">/);
+  assert.match(html, /<meta property="og:description" content="Free URL shortener with no account\./);
   assert.doesNotMatch(html, /name="robots"/);
   assert.match(
     html,
@@ -858,7 +874,17 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   assert.match(viHtml, /<html lang="vi">/);
   assert.match(viHtml, /<title>Linki — Rút gọn link miễn phí, không cần đăng ký, xem lượt click<\/title>/);
   assert.match(viHtml, /<link rel="canonical" href="https:\/\/linki\.test\/vi">/);
-  assert.equal(viHtml.split('Linki (linki.ing) là công cụ rút gọn link miễn phí').length - 1, 1);
+  const viSentence = 'Linki (linki.ing) là công cụ rút gọn link miễn phí';
+  assert.equal(visibleBody(viHtml).includes(viSentence), false);
+  const viLede = viHtml.indexOf('class="lede"');
+  const viForm = viHtml.indexOf('<form method="post" action="/create"');
+  assert.ok(viLede !== -1 && viForm !== -1 && viLede < viForm);
+  assert.doesNotMatch(viHtml.slice(viLede, viForm), /<p class="note"/);
+  assert.match(viHtml, /<nav><a class="pill" href="\/links">Link của bạn<\/a><\/nav>/);
+  assert.match(
+    viHtml,
+    /<meta name="description" content="Rút gọn link miễn phí, không cần tài khoản\. Tự đặt tên link ngắn, xem bao nhiêu người đã bấm, không quảng cáo, không gói trả phí\.">/
+  );
   assert.match(viHtml, /<h1>Rút gọn link miễn phí, không cần đăng ký<\/h1>/);
   assert.match(viHtml, /Dán link, tự đặt tên, xem ai bấm vào\. Miễn phí, không cần đăng ký\./);
   assert.match(viHtml, /<h3>Dán là xong<\/h3>/);
@@ -894,7 +920,15 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
     .find((node) => node['@type'] === 'SoftwareApplication');
   assert.equal(app.inLanguage, 'vi');
   assert.equal(app['@id'], 'https://linki.test/vi#app');
+  assert.equal(
+    app.description,
+    'Rút gọn link miễn phí, không cần tài khoản. Tự đặt tên sau linki.ing/, xem số người bấm, không quảng cáo, không có gói trả phí.'
+  );
   assert.ok(app.featureList.includes('Link không hết hạn'));
+  const org = ldBlocks(viHtml)
+    .flatMap((block) => block['@graph'] || [])
+    .find((node) => node['@type'] === 'Organization');
+  assert.equal(org.name, 'Linki');
 
   const made = await post('/create', { url: 'https://example.com/tu-trang-viet', name: 'tu-trang' });
   assert.equal(made.status, 303);
