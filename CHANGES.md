@@ -1,3 +1,11 @@
+# Definition paragraph removed (30 Nov 2026)
+
+The paragraph under the tagline is gone on `/` and `/vi`. The tagline is followed by the form again. The meta description, share tags, structured data, language alternates, FAQ and Tiếng Việt footer links, and `/faq` stay. On `/vi` the header button says "Link của bạn" and still opens `/links`.
+
+The home panel was growing to fill the window, which left a blank white block under the four feature cards on a tall window. `/` and `/vi` now stay as tall as their content, so the space under the cards is the panel's own padding. Other pages still grow, and a short page still keeps its footer at the bottom of the window.
+
+No database change.
+
 # Answer pages (30 Nov 2026)
 
 Search and answer engines can quote Linki. The home page stays the same page it was, plus one short paragraph.

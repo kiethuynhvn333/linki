@@ -876,11 +876,6 @@ const MARQUEE_LINKS = [
   ['waitlist', 733],
 ];
 
-const DEFINITION_EN =
-  'Linki (linki.ing) is a free URL shortener that needs no account. Paste a long link, choose the name after linki.ing/ if you want one, and Linki gives you a short link and a count of how many people clicked it. There is no sign-up, no email and no paid plan, and short links go straight to the destination with a plain redirect and no ad page. Your links are saved in this browser, and you can also create links and read click counts from Claude, ChatGPT or Cursor.';
-const DEFINITION_VI =
-  'Linki (linki.ing) là công cụ rút gọn link miễn phí, không cần tài khoản. Bạn dán link dài, tự đặt tên phía sau linki.ing/ nếu muốn, và Linki tạo cho bạn link ngắn kèm số người đã bấm vào link. Không cần đăng ký, không cần email, không có gói trả phí; link ngắn chuyển thẳng đến trang đích, không có trang quảng cáo chen giữa. Danh sách link được lưu trong trình duyệt này, và bạn cũng có thể tạo link, xem lượt click ngay trong Claude, ChatGPT hoặc Cursor.';
-
 // Questions and answers are one list so the visible HTML and the FAQPage
 // JSON-LD cannot drift. The text is the spec, word for word.
 const FAQ_EN = [
@@ -981,7 +976,6 @@ async function homePage(request, env, url, state = {}, vi = false) {
       <section>
         <h1>${h1}</h1>
         <p class="lede">${lede}</p>
-        <p class="note">${markup(vi ? DEFINITION_VI : DEFINITION_EN)}</p>
         <form method="post" action="/create" class="create">
           <label class="sr" for="url">${urlLabel}</label>
           <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autofocus required
@@ -1021,6 +1015,9 @@ async function homePage(request, env, url, state = {}, vi = false) {
     review: await reviewOn(request, env),
     request,
     env,
+    // The shared panel grows to fill the window. On the home page that paints
+    // a blank white block under the feature cards, so this page stays content height.
+    mainClass: 'panel home',
     jsonLd: vi
       ? [appGraph(url.origin, true), faqLd('vi', FAQ_VI)]
       : [appGraph(url.origin, false)],
@@ -1442,6 +1439,7 @@ function page(title, body, { owner, url, status = 200, linkCreated = false, mcpT
   const indexable = SEO[path] ? status === 200 && !url.search : index;
   const fullTitle = title.startsWith('Linki —') || title.startsWith('Linki FAQ:') ? title : `${title} — Linki`;
   const bodyClasses = [review ? 'review-on' : '', bodyClass].filter(Boolean).join(' ');
+  const linksNav = path === '/vi' ? 'Link của bạn' : 'Your links';
   const html = `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -1458,7 +1456,7 @@ ${gaHead(linkCreated, nonce, traffic)}<link rel="preconnect" href="https://fonts
 <style>${CSS}${review ? REVIEW_CSS : ''}</style>
 </head>
 <body${bodyClasses ? ` class="${bodyClasses}"` : ''}>
-<header><a class="brand" href="/">${LOGO_SVG.replace('<svg ', '<svg aria-hidden="true" ')}Linki</a><nav><a class="pill" href="/links"${url && url.pathname.startsWith('/links') ? ' aria-current="page"' : ''}>Your links</a></nav></header>
+<header><a class="brand" href="/">${LOGO_SVG.replace('<svg ', '<svg aria-hidden="true" ')}Linki</a><nav><a class="pill" href="/links"${url && url.pathname.startsWith('/links') ? ' aria-current="page"' : ''}>${linksNav}</a></nav></header>
 <main class="${esc(mainClass)}">${body}</main>
 ${siteFooter(path)}
 ${extraScript ? `<script nonce="${nonce}">${extraScript}</script>\n` : ''}<script nonce="${nonce}">${JS}</script>
@@ -5463,6 +5461,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;wi
 .pill{display:inline-flex;align-items:center;height:38px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-weight:600;font-size:14px;text-decoration:none}
 .pill[aria-current]{background:var(--pressed)}
 .panel{flex:1 0 auto;width:calc(100% - 40px);max-width:1040px;margin:0 auto 28px;padding:34px 36px;background:var(--surface);border-radius:26px}
+.panel.home{flex-grow:0}
 .sitefoot{display:flex;flex-wrap:wrap;gap:8px 18px;width:100%;max-width:1080px;margin:0 auto;padding:0 20px 28px;color:var(--muted);font-size:13px}
 .sitefoot a{color:var(--muted)}
 .doc{max-width:68ch}
