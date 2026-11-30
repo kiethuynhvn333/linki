@@ -443,9 +443,16 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
   assert.equal(
     robots,
     [
+      '# Search engines and everything else',
       'User-agent: *',
       'Allow: /$',
       'Allow: /?',
+      'Allow: /vi$',
+      'Allow: /vi?',
+      'Allow: /faq$',
+      'Allow: /faq?',
+      'Allow: /llms.txt$',
+      'Allow: /sitemap.xml$',
       'Allow: /og.png',
       'Allow: /apple-touch-icon.png',
       'Allow: /icon-512.png',
@@ -460,6 +467,38 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /docs/mcp$',
       'Allow: /docs/mcp?',
       'Disallow: /',
+      '',
+      '# AI answer engines and AI search crawlers: same public pages',
+      'User-agent: GPTBot',
+      'User-agent: OAI-SearchBot',
+      'User-agent: ChatGPT-User',
+      'User-agent: PerplexityBot',
+      'User-agent: Perplexity-User',
+      'User-agent: ClaudeBot',
+      'User-agent: Claude-SearchBot',
+      'User-agent: Claude-User',
+      'User-agent: Google-Extended',
+      'User-agent: Applebot-Extended',
+      'User-agent: Bingbot',
+      'Allow: /$',
+      'Allow: /?',
+      'Allow: /vi$',
+      'Allow: /vi?',
+      'Allow: /faq$',
+      'Allow: /faq?',
+      'Allow: /llms.txt$',
+      'Allow: /sitemap.xml$',
+      'Allow: /og.png',
+      'Allow: /icon-512.png',
+      'Allow: /privacy$',
+      'Allow: /privacy?',
+      'Allow: /support$',
+      'Allow: /support?',
+      'Allow: /docs/mcp$',
+      'Allow: /docs/mcp?',
+      'Disallow: /',
+      '',
+      'Sitemap: https://linki.ing/sitemap.xml',
       '',
       'User-agent: facebookexternalhit',
       'User-agent: Facebot',
@@ -495,9 +534,14 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /',
     ].join('\n')
   );
-  for (const name of ['GPTBot', 'meta-externalagent', 'CCBot', 'Iframely-Training', 'Applebot-Extended']) {
+  for (const name of ['meta-externalagent', 'CCBot', 'Iframely-Training']) {
     assert.equal(robots.includes(`User-agent: ${name}`), false, name);
   }
+  for (const name of ['GPTBot', 'PerplexityBot', 'ClaudeBot', 'Google-Extended', 'Bingbot']) {
+    assert.equal(robots.includes(`User-agent: ${name}`), true, name);
+  }
+  assert.equal(robots.includes('/vs/bitly'), false);
+  assert.equal(robots.includes('Sitemap: https://linki.ing/sitemap.xml'), true);
 
   const cases = [
     ['*', '/?utm_source=x', true],
@@ -510,6 +554,19 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['*', '/links-news', false],
     ['Googlebot', '/r2-vn', false],
     ['GPTBot', '/r2-vn', false],
+    ['GPTBot', '/vi', true],
+    ['GPTBot', '/vi?x=1', true],
+    ['GPTBot', '/faq', true],
+    ['GPTBot', '/llms.txt', true],
+    ['GPTBot', '/sitemap.xml', true],
+    ['GPTBot', '/vs/bitly', false],
+    ['*', '/vi', true],
+    ['*', '/faq', true],
+    ['*', '/faq?x=1', true],
+    ['*', '/llms.txt', true],
+    ['*', '/vs/bitly', false],
+    ['Bingbot', '/vi', true],
+    ['ClaudeBot', '/some-slug', false],
     ['meta-externalagent', '/r2-vn', false],
     ['CCBot', '/r2-vn', false],
     ['Twitterbot', '/r2-vn', true],
@@ -556,12 +613,13 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
 test('preview rules close a reserved route and leave a longer short link open', async () => {
   const robots = await (await request('/robots.txt')).text();
   // Same words as RESERVED in src/index.js. The check is the whole name, so
-  // links-ab is a legal code and /links is not. Other reserved words are not
-  // routes; robots.txt does not mention them.
+  // links-ab is a legal code and /links is not. The preview group only closes
+  // real private routes. Public pages such as /vi and /faq stay open to it.
   const reserved = [
     'links', 'create', 'api', 'admin', 'static', 'mcp', 'mcp-review', 'review', 'new', 'app',
     'www', 'about', 'help', 'login', 'signup', 'account', 'settings', 'terms', 'privacy', 'support',
     'docs', 'oauth', 'icon', 'linki',
+    'vi', 'en', 'vs', 'faq', 'pricing', 'compare', 'llms.txt', 'sitemap.xml', 'robots.txt',
   ];
   const routed = new Set(['links', 'create', 'mcp', 'mcp-review', 'review']);
   // What fetch() actually serves. /create has no subpath. The others do.
@@ -604,7 +662,7 @@ test('share cards keep the branded image, including on a homepage with a query',
     assert.match(html, /property="og:url" content="https:\/\/linki\.test\/"/, path);
     assert.match(html, /name="twitter:card" content="summary_large_image"/, path);
     assert.match(html, /name="twitter:image" content="https:\/\/linki\.test\/og\.png"/, path);
-    assert.match(html, /name="twitter:title" content="Linki — a very good alternative to bitly"/, path);
+    assert.match(html, /name="twitter:title" content="Linki — free Bitly alternative: short links with click stats, no sign-up"/, path);
     assert.match(html, /name="twitter:description" content="[^"]+"/, path);
     assert.match(html, /<link rel="canonical" href="https:\/\/linki\.test\/">/, path);
     assert.ok(html.includes(`content="${image}"`), path);
@@ -727,12 +785,221 @@ test('the homepage shows the headline, the four selling points and no footer sta
   assert.doesNotMatch(await (await request('/links')).text(), /class="usp"/);
 });
 
+function ldBlocks(html) {
+  return [...html.matchAll(/<script[^>]*application\/ld\+json[^>]*>(.*?)<\/script>/gs)].map((match) =>
+    JSON.parse(match[1])
+  );
+}
+
+function ldTypes(html) {
+  const types = [];
+  for (const block of ldBlocks(html)) {
+    for (const node of block['@graph'] || [block]) types.push(node['@type']);
+  }
+  return types.sort();
+}
+
+test('the home page quotes what Linki is, and keeps the rest of the page quiet', async () => {
+  const res = await request('/');
+  const html = await res.text();
+  const sentence = 'Linki (linki.ing) is a free URL shortener that needs no account';
+  assert.equal(html.split(sentence).length - 1, 1);
+  const lede = html.indexOf('class="lede"');
+  const note = html.indexOf(sentence);
+  const form = html.indexOf('<form method="post" action="/create"');
+  assert.ok(lede < note && note < form);
+  assert.match(html, /<footer class="sitefoot">.*<a href="\/faq">FAQ<\/a><a href="\/vi">Tiếng Việt<\/a><\/footer>/);
+  assert.doesNotMatch(html, /href="\/vs\/bitly"/);
+  assert.doesNotMatch(html, /Is there a free Bitly alternative/);
+  assert.doesNotMatch(html, /<details/);
+  assert.deepEqual(ldTypes(html), ['Organization', 'SoftwareApplication', 'WebSite']);
+  assert.equal((html.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 3);
+  assert.match(html, /<meta property="og:locale" content="en_US">/);
+  assert.doesNotMatch(html, /name="robots"/);
+  assert.match(
+    html,
+    /<meta name="description" content="Free URL shortener with no account\. Choose your own short link name, see how many people click, no ads, no paid plan\.">/
+  );
+  const csp = res.headers.get('Content-Security-Policy');
+  const scriptSrc = csp.split(';').map((part) => part.trim()).find((part) => part.startsWith('script-src'));
+  assert.match(scriptSrc, /^script-src 'nonce-[A-Za-z0-9_-]+' https:\/\/\*\.googletagmanager\.com$/);
+  assert.equal(scriptSrc.includes('unsafe-inline'), false);
+  const nonce = csp.match(/'nonce-([A-Za-z0-9_-]+)'/)[1];
+  for (const tag of html.match(/<script[^>]*>/g)) assert.ok(tag.includes(`nonce="${nonce}"`), tag);
+});
+
+test('the FAQ is its own page, and the Vietnamese home carries the same answers collapsed', async () => {
+  const faq = await request('/faq');
+  assert.equal(faq.status, 200);
+  const faqHtml = await faq.text();
+  assert.match(faqHtml, /<html lang="en">/);
+  assert.match(faqHtml, /<title>Linki FAQ: free short links, click stats, no sign-up<\/title>/);
+  assert.match(faqHtml, /<link rel="canonical" href="https:\/\/linki\.test\/faq">/);
+  assert.match(faqHtml, /links that don't expire/);
+  assert.doesNotMatch(faqHtml, /name="robots"/);
+  assert.equal(faqHtml.split('Is there a free Bitly alternative without sign-up?').length - 1, 2);
+  const faqPairs = [...faqHtml.matchAll(/<h2>(.*?)<\/h2><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
+  assert.equal(faqPairs.length, 9);
+  const faqLd = ldBlocks(faqHtml).find((block) => block['@type'] === 'FAQPage');
+  assert.deepEqual(
+    faqLd.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]),
+    faqPairs
+  );
+  assert.deepEqual(ldTypes(faqHtml), ['FAQPage', 'WebPage']);
+  assert.equal(faqLd.inLanguage, 'en');
+  assert.match(faqHtml, /Do Linki links expire\?<\/h2><p>No\. Linki short links do not expire\./);
+  assert.match(faqHtml, /renews every time you visit/);
+  assert.match(faqHtml, /Zalo or Facebook previews, are not counted/);
+
+  const vi = await request('/vi');
+  assert.equal(vi.status, 200);
+  assert.equal(vi.headers.get('Location'), null);
+  const viHtml = await vi.text();
+  assert.match(viHtml, /<html lang="vi">/);
+  assert.match(viHtml, /<title>Linki — Rút gọn link miễn phí, không cần đăng ký, xem lượt click<\/title>/);
+  assert.match(viHtml, /<link rel="canonical" href="https:\/\/linki\.test\/vi">/);
+  assert.equal(viHtml.split('Linki (linki.ing) là công cụ rút gọn link miễn phí').length - 1, 1);
+  assert.match(viHtml, /<h1>Rút gọn link miễn phí, không cần đăng ký<\/h1>/);
+  assert.match(viHtml, /Dán link, tự đặt tên, xem ai bấm vào\. Miễn phí, không cần đăng ký\./);
+  assert.match(viHtml, /<h3>Dán là xong<\/h3>/);
+  assert.match(viHtml, /<h3>Tự đặt tên link miễn phí<\/h3>/);
+  assert.match(viHtml, /<h3>Không cần đăng ký<\/h3>/);
+  assert.match(viHtml, /<h3>Dùng được với AI agent<\/h3>/);
+  assert.match(viHtml, /<label class="sr" for="url">Link đích<\/label>/);
+  assert.match(viHtml, /placeholder="Dán link dài"/);
+  assert.match(viHtml, /Tên tùy chỉnh cho link ngắn \(không bắt buộc\)/);
+  assert.match(viHtml, /<button class="primary" type="submit">Tạo link<\/button>/);
+  assert.match(viHtml, /Link ngắn của bạn/);
+  assert.match(viHtml, /<small>lượt click<\/small>/);
+  assert.match(viHtml, /<form method="post" action="\/create" class="create">/);
+  assert.match(viHtml, /<a href="\/">English<\/a>/);
+  assert.equal((viHtml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 3);
+  assert.match(viHtml, /<meta property="og:locale" content="vi_VN">/);
+  assert.doesNotMatch(viHtml, /name="robots"/);
+  const details = viHtml.slice(viHtml.indexOf('<details'), viHtml.indexOf('</details>'));
+  assert.match(details, /^<details class="faq"><summary>Câu hỏi thường gặp<\/summary>/);
+  assert.equal(details.includes('open'), false);
+  const viPairs = [...details.matchAll(/<h3>(.*?)<\/h3><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
+  assert.equal(viPairs.length, 9);
+  assert.equal(viHtml.split('Có công cụ thay thế Bitly miễn phí, không cần đăng ký không?').length - 1, 2);
+  const viLd = ldBlocks(viHtml).find((block) => block['@type'] === 'FAQPage');
+  assert.equal(viLd.inLanguage, 'vi');
+  assert.deepEqual(
+    viLd.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]),
+    viPairs
+  );
+  assert.deepEqual(ldTypes(viHtml), ['FAQPage', 'Organization', 'SoftwareApplication', 'WebSite']);
+  const app = ldBlocks(viHtml)
+    .flatMap((block) => block['@graph'] || [])
+    .find((node) => node['@type'] === 'SoftwareApplication');
+  assert.equal(app.inLanguage, 'vi');
+  assert.equal(app['@id'], 'https://linki.test/vi#app');
+  assert.ok(app.featureList.includes('Link không hết hạn'));
+
+  const made = await post('/create', { url: 'https://example.com/tu-trang-viet', name: 'tu-trang' });
+  assert.equal(made.status, 303);
+  assert.match(made.headers.get('Location'), /^\/\?new=tu-trang$/);
+});
+
+test('public pages have their own title, description and canonical URL', async () => {
+  const pages = [
+    ['/', 'Linki — free Bitly alternative: short links with click stats, no sign-up', 'Choose your own short link name'],
+    ['/vi', 'Linki — Rút gọn link miễn phí, không cần đăng ký, xem lượt click', 'Tự đặt tên link ngắn'],
+    ['/faq', 'Linki FAQ: free short links, click stats, no sign-up', "links that don't expire"],
+    ['/privacy', 'Privacy — Linki', 'no raw IP addresses'],
+    ['/support', 'Support — Linki', 'no email support'],
+    ['/docs/mcp', 'Connect an agent — Linki', 'Connect Linki to Claude, ChatGPT or Cursor'],
+  ];
+  for (const [path, title, description] of pages) {
+    const html = await (await request(path)).text();
+    assert.ok(html.includes(`<title>${title}</title>`), path);
+    assert.equal((html.match(/name="description"/g) || []).length, 1, path);
+    assert.equal((html.match(/rel="canonical"/g) || []).length, 1, path);
+    assert.ok(html.includes(description), path);
+    assert.doesNotMatch(html, /name="robots"/, path);
+  }
+  const links = await (await request('/links')).text();
+  assert.match(links, /name="robots" content="noindex"/);
+  assert.doesNotMatch(links, /rel="canonical"/);
+  const queried = await (await request('/faq?x=1')).text();
+  assert.match(queried, /name="robots" content="noindex"/);
+  assert.match(queried, /<link rel="canonical" href="https:\/\/linki\.test\/faq">/);
+});
+
+test('llms.txt and sitemap.xml list the public pages and not a comparison', async () => {
+  const llms = await request('/llms.txt');
+  assert.equal(llms.status, 200);
+  assert.equal(llms.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  const text = await llms.text();
+  assert.match(text, /^# Linki\n/);
+  assert.match(text, /Open source \(MIT\): https:\/\/github.com\/kiethuynhvn333\/linki/);
+  assert.match(text, /https:\/\/linki\.ing\/faq/);
+  assert.doesNotMatch(text, /vs\/bitly/);
+  assert.match(text, /renews on every visit/);
+  assert.match(text, /Short links never expire/);
+
+  const map = await request('/sitemap.xml');
+  assert.equal(map.status, 200);
+  assert.match(map.headers.get('Content-Type'), /^application\/xml/);
+  const xml = await map.text();
+  const locs = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
+  assert.deepEqual(locs, [
+    'https://linki.ing/',
+    'https://linki.ing/vi',
+    'https://linki.ing/faq',
+    'https://linki.ing/docs/mcp',
+    'https://linki.ing/privacy',
+    'https://linki.ing/support',
+  ]);
+  assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 6);
+  assert.doesNotMatch(xml, /vs\/bitly/);
+});
+
+test('a page route wins over a short name, and reserved names cannot be claimed', async () => {
+  for (const name of ['faq', 'pricing', 'compare']) {
+    const made = await createLink({ name });
+    assert.match(made.code, new RegExp(`^${name}-[a-z2-9]{2}$`), name);
+    const result = await (await request(made.location, { cookie: made.cookie })).text();
+    assert.match(result, new RegExp(`“${name}” was already taken`), name);
+  }
+  for (const name of ['vi', 'en', 'vs']) {
+    const res = await post('/create', { url: 'https://example.com/short-name', name });
+    assert.equal(res.status, 400, name);
+    assert.match(await res.text(), /at least 3 letters or numbers/, name);
+  }
+  const dotted = await createLink({ name: 'llms.txt' });
+  assert.equal(dotted.code, 'llms-txt');
+  assert.equal((await createLink({ name: 'sitemap.xml' })).code, 'sitemap-xml');
+
+  await db.prepare(
+    'INSERT INTO links (code, owner_id, destination, created_at, creator_hash, created_via, traffic) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).bind('vi', 'someone', 'https://example.com/should-not-win', 1, 'hash', 'web', 'human').run();
+  try {
+    const vi = await request('/vi');
+    assert.equal(vi.status, 200);
+    assert.equal(vi.headers.get('Location'), null);
+    assert.match(await vi.text(), /<html lang="vi">/);
+    assert.equal((await request('/faq')).status, 200);
+    assert.equal((await request('/en')).status, 404);
+    assert.equal((await request('/vs')).status, 404);
+    assert.equal((await request('/vs/bitly')).status, 404);
+  } finally {
+    await db.prepare('DELETE FROM links WHERE code = ?').bind('vi').run();
+  }
+
+  const { code, cookie } = await createLink({ name: 'rename-away' });
+  const renamed = await post('/links/rename-away/rename', { name: 'faq', back: 'detail' }, { cookie });
+  assert.equal(renamed.status, 409);
+  assert.match(await renamed.text(), /“faq” is not available/);
+  assert.equal(code, 'rename-away');
+});
+
 test('the tab title is the headline, and every page links the cursor favicon', async () => {
   const { code, cookie } = await createLink({ name: 'Tab title' });
   assert.equal(code, 'tab-title');
   const cases = [
-    ['/', 'Linki — a very good alternative to bitly'],
-    [`/?new=${code}`, 'Linki — a very good alternative to bitly'],
+    ['/', 'Linki — free Bitly alternative: short links with click stats, no sign-up'],
+    [`/?new=${code}`, 'Linki — free Bitly alternative: short links with click stats, no sign-up'],
     ['/links', 'Your links — Linki'],
     [`/links/${code}`, 'tab-title — Linki'],
     ['/no/such/page', 'Page not found — Linki'],
@@ -744,7 +1011,7 @@ test('the tab title is the headline, and every page links the cursor favicon', a
     assert.ok(html.includes('<link rel="icon" href="/favicon.svg" type="image/svg+xml">'), path);
   }
   const home = await (await request('/', { cookie })).text();
-  assert.ok(home.includes('property="og:title" content="Linki — a very good alternative to bitly"'));
+  assert.ok(home.includes('property="og:title" content="Linki — free Bitly alternative: short links with click stats, no sign-up"'));
   assert.match(home, new RegExp(`method="post" action="/links/${code}/delete" data-row-delete`));
   assert.match(home, new RegExp(`aria-label="Delete ${ORIGIN}/${code}"`));
   const yours = await (await request('/links', { cookie })).text();

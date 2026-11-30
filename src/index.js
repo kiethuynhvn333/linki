@@ -23,6 +23,10 @@ const RESERVED = new Set([
   'links', 'create', 'api', 'admin', 'static', 'mcp', 'mcp-review', 'review', 'new', 'app',
   'www', 'about', 'help', 'login', 'signup', 'account', 'settings', 'terms', 'privacy', 'support',
   'docs', 'oauth', 'icon', 'linki',
+  // Public pages and names kept for later. vi, en and vs are also shorter than
+  // a custom name. A dot is not a name character, so llms.txt, sitemap.xml and
+  // robots.txt cannot be stored; they are listed so the intent is obvious.
+  'vi', 'en', 'vs', 'faq', 'pricing', 'compare', 'llms.txt', 'sitemap.xml', 'robots.txt',
 ]);
 const MAX_URL_LENGTH = 2048;
 const NAME_MIN_LENGTH = 3;
@@ -76,9 +80,11 @@ const DATACENTERS = [
 ];
 const DATACENTER_ASNS = new Set(DATACENTERS.flatMap((row) => row.asns));
 const DATACENTER_ORGS = DATACENTERS.flatMap((row) => row.orgs);
-const HOME_TITLE = 'Linki — a very good alternative to bitly';
-const HOME_DESCRIPTION =
-  'Paste a long URL, give the short link your own name for free, and see how many people click it. No sign-up.';
+const HOME_TITLE = 'Linki — free Bitly alternative: short links with click stats, no sign-up';
+const VI_TITLE = 'Linki — Rút gọn link miễn phí, không cần đăng ký, xem lượt click';
+const FAQ_TITLE = 'Linki FAQ: free short links, click stats, no sign-up';
+// The share image is the brand card. Its alt stays the visible headline.
+const SHARE_IMAGE_ALT = 'Linki — a very good alternative to bitly';
 const BLOCKED_SCHEME_RE = /^(javascript|data|vbscript|file|mailto|tel|blob|about):/i;
 const REVIEW_BODY_MAX = 4000;
 const REVIEW_LIST_LIMIT = 200;
@@ -100,22 +106,31 @@ const REVIEW_WORKFLOW = [
 // /favicon.ico is the 512 PNG, so a browser that asks for an ico still gets the mark.
 const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><clipPath id="lt"><rect width="32" height="32" rx="9"/></clipPath></defs><g clip-path="url(#lt)"><rect width="32" height="32" fill="#2665D6"/><circle cx="9" cy="32.5" r="6.5" fill="#D2A72A"/><rect x="20" y="21" width="18" height="18" rx="5" fill="#E9C0E9" transform="rotate(18 29 30)"/></g><path d="M9 7.5 23.5 14l-6.8 2.4-2.5 6.8z" fill="#fff" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>';
 
-// Search engines may read the homepage, with or without a query, and the share
-// images. Short links stay closed. Link-preview crawlers may read short links
-// and the homepage. Private routes stay closed. A rule is a prefix, so each
-// private route ends with `$` (the URL ends there) and has a `?` line for that
-// same path with a query. `$` does not match a query. Routes with subpaths
-// (/links/:code, /mcp/:token, /review/..., /mcp-review/...) also disallow a
-// trailing slash. /create is only POST /create, so it has no slash line.
-// RESERVED refuses only the exact name, so /links must not hide /links-news.
-// A crawler matches its own product token, so this list does not cover training
-// crawlers (GPTBot, meta-externalagent, CCBot, Iframely-Training,
-// Applebot-Extended): they keep the first group. Disallow comes before
-// Allow: / so a reader that stops at the first match still blocks private routes.
+// Search engines and the named AI crawlers may read the public pages and the
+// share images. Short links stay closed. A crawler that matches a named group
+// ignores *, so the AI group repeats the public allowlist (RFC 9309). The
+// comparison pages are not public yet, so /vs/bitly is not listed. Link-preview
+// crawlers may read short links and the homepage. Private routes stay closed.
+// A rule is a prefix, so each private route ends with `$` (the URL ends there)
+// and has a `?` line for that same path with a query. `$` does not match a
+// query. Routes with subpaths (/links/:code, /mcp/:token, /review/...,
+// /mcp-review/...) also disallow a trailing slash. /create is only POST
+// /create, so it has no slash line. RESERVED refuses only the exact name, so
+// /links must not hide /links-news. Training crawlers that are not named
+// (meta-externalagent, CCBot, Iframely-Training) keep the * group. In the
+// preview group, Disallow comes before Allow: / so a reader that stops at the
+// first match still blocks private routes.
 const ROBOTS_TXT = [
+  '# Search engines and everything else',
   'User-agent: *',
   'Allow: /$',
   'Allow: /?',
+  'Allow: /vi$',
+  'Allow: /vi?',
+  'Allow: /faq$',
+  'Allow: /faq?',
+  'Allow: /llms.txt$',
+  'Allow: /sitemap.xml$',
   'Allow: /og.png',
   'Allow: /apple-touch-icon.png',
   'Allow: /icon-512.png',
@@ -130,6 +145,38 @@ const ROBOTS_TXT = [
   'Allow: /docs/mcp$',
   'Allow: /docs/mcp?',
   'Disallow: /',
+  '',
+  '# AI answer engines and AI search crawlers: same public pages',
+  'User-agent: GPTBot',
+  'User-agent: OAI-SearchBot',
+  'User-agent: ChatGPT-User',
+  'User-agent: PerplexityBot',
+  'User-agent: Perplexity-User',
+  'User-agent: ClaudeBot',
+  'User-agent: Claude-SearchBot',
+  'User-agent: Claude-User',
+  'User-agent: Google-Extended',
+  'User-agent: Applebot-Extended',
+  'User-agent: Bingbot',
+  'Allow: /$',
+  'Allow: /?',
+  'Allow: /vi$',
+  'Allow: /vi?',
+  'Allow: /faq$',
+  'Allow: /faq?',
+  'Allow: /llms.txt$',
+  'Allow: /sitemap.xml$',
+  'Allow: /og.png',
+  'Allow: /icon-512.png',
+  'Allow: /privacy$',
+  'Allow: /privacy?',
+  'Allow: /support$',
+  'Allow: /support?',
+  'Allow: /docs/mcp$',
+  'Allow: /docs/mcp?',
+  'Disallow: /',
+  '',
+  'Sitemap: https://linki.ing/sitemap.xml',
   '',
   'User-agent: facebookexternalhit',
   'User-agent: Facebot',
@@ -165,6 +212,50 @@ const ROBOTS_TXT = [
   'Allow: /',
 ].join('\n');
 
+// Public copy for answer engines. Same facts as the site: no account, a
+// one-year cookie that renews on each visit, links that do not expire.
+const LLMS_TXT = `# Linki
+
+> Linki (linki.ing) is a free URL shortener that needs no account. Paste a long link, optionally choose the name after linki.ing/, and get a short link plus a count of how many people clicked it. No sign-up, no email, no paid plan, and no ad page: short links use a plain 302 redirect.
+
+Key facts:
+- No account or email. Links are tied to this browser by a cookie that lasts one year and renews on every visit; clearing it or switching browsers hides the list.
+- Short links never expire.
+- Custom short link names are free and can be renamed later; the old name forwards to the new one.
+- Click stats are free: daily clicks and daily unique visitors per link. Bots and link previews are not counted. Countries and referrers are not stored.
+- Not offered: custom domains, QR codes.
+- Works with Claude, ChatGPT, Cursor and other MCP clients at https://linki.ing/mcp.
+- Open source (MIT): https://github.com/kiethuynhvn333/linki
+- Support: GitHub issues only.
+
+## Pages
+- [Home (English)](https://linki.ing/): create a short link
+- [FAQ](https://linki.ing/faq): common questions
+- [Trang chủ (Tiếng Việt)](https://linki.ing/vi): rút gọn link, câu hỏi thường gặp
+- [Connect an agent](https://linki.ing/docs/mcp): Claude, ChatGPT, Cursor setup and MCP tools
+- [Privacy](https://linki.ing/privacy): what is stored
+- [Support](https://linki.ing/support): help via GitHub issues
+`;
+
+// Public pages only. Never list a short link. Comparison pages are not here yet.
+const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url><loc>https://linki.ing/</loc><lastmod>2026-11-30</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
+  <url><loc>https://linki.ing/vi</loc><lastmod>2026-11-30</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
+  <url><loc>https://linki.ing/faq</loc><lastmod>2026-11-30</lastmod></url>
+  <url><loc>https://linki.ing/docs/mcp</loc><lastmod>2026-11-25</lastmod></url>
+  <url><loc>https://linki.ing/privacy</loc><lastmod>2026-11-25</lastmod></url>
+  <url><loc>https://linki.ing/support</loc><lastmod>2026-11-25</lastmod></url>
+</urlset>
+`;
+
 const worker = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -199,6 +290,10 @@ const worker = {
       if (path === '/privacy' && method === 'GET') return privacyPage(request, env, url);
       if (path === '/support' && method === 'GET') return supportPage(request, env, url);
       if (path === '/docs/mcp' && method === 'GET') return mcpDocsPage(request, env, url);
+      if (path === '/faq' && method === 'GET') return faqPage(request, env, url);
+      if (path === '/vi' && method === 'GET') return homePage(request, env, url, {}, true);
+      if (path === '/llms.txt' && method === 'GET') return staticText(LLMS_TXT, 'text/plain; charset=utf-8');
+      if (path === '/sitemap.xml' && method === 'GET') return staticText(SITEMAP_XML, 'application/xml; charset=utf-8');
       if (path === '/' && method === 'GET') return homePage(request, env, url);
       if (path === '/create' && method === 'POST') return createLink(request, env, url);
       if (path === '/links' && method === 'GET') return linksPage(request, env, url);
@@ -759,6 +854,17 @@ const USPS = [
     'MCP-ready', 'Works with Claude, Cursor and other AI agents. Create a link, then copy your MCP link to connect.'],
 ];
 
+const USPS_VI = [
+  ['t1', USPS[0][1],
+    'Dán là xong', 'Dán link dài, bấm một lần là có link ngắn. Không cần cài đặt gì.'],
+  ['t2', EDIT_ICON,
+    'Tự đặt tên link miễn phí', 'Tự chọn phần phía sau linki.ing/, đổi lại khi bạn muốn. Miễn phí, không có gói trả phí.'],
+  ['t3', USPS[2][1],
+    'Không cần đăng ký', 'Không tài khoản, không email. Link của bạn được lưu trong trình duyệt này.'],
+  ['t4', AGENT_ICON,
+    'Dùng được với AI agent', 'Dùng được với Claude, Cursor và các AI agent khác. Tạo một link, rồi sao chép MCP link để kết nối.'],
+];
+
 // Example chips for the home marquee: [slug, click count]. Decorative, not real links.
 const MARQUEE_LINKS = [
   ['launch', 342],
@@ -770,7 +876,37 @@ const MARQUEE_LINKS = [
   ['waitlist', 733],
 ];
 
-async function homePage(request, env, url, state = {}) {
+const DEFINITION_EN =
+  'Linki (linki.ing) is a free URL shortener that needs no account. Paste a long link, choose the name after linki.ing/ if you want one, and Linki gives you a short link and a count of how many people clicked it. There is no sign-up, no email and no paid plan, and short links go straight to the destination with a plain redirect and no ad page. Your links are saved in this browser, and you can also create links and read click counts from Claude, ChatGPT or Cursor.';
+const DEFINITION_VI =
+  'Linki (linki.ing) là công cụ rút gọn link miễn phí, không cần tài khoản. Bạn dán link dài, tự đặt tên phía sau linki.ing/ nếu muốn, và Linki tạo cho bạn link ngắn kèm số người đã bấm vào link. Không cần đăng ký, không cần email, không có gói trả phí; link ngắn chuyển thẳng đến trang đích, không có trang quảng cáo chen giữa. Danh sách link được lưu trong trình duyệt này, và bạn cũng có thể tạo link, xem lượt click ngay trong Claude, ChatGPT hoặc Cursor.';
+
+// Questions and answers are one list so the visible HTML and the FAQPage
+// JSON-LD cannot drift. The text is the spec, word for word.
+const FAQ_EN = [
+  ['What is Linki?', 'Linki is a free URL shortener at linki.ing. You paste a long link, optionally pick the name after linki.ing/, and get a short link with click stats. No account, no email and no paid plan.'],
+  ['Is there a free Bitly alternative without sign-up?', 'Yes. Linki makes short links without an account or email. Bitly needs an account before you can make a link. Linki also shows click stats and lets you choose custom names for free.'],
+  ['How can I track link clicks for free?', 'Create the short link on Linki and share it. Linki shows daily clicks and daily unique visitors for each link, for free. Bots and link previews, such as Zalo or Facebook previews, are not counted.'],
+  ['Can I choose a custom short link name for free?', 'Yes. Type the name you want after linki.ing/ when you create the link, for example linki.ing/launch. You can change the name later, and the old name forwards to the new one.'],
+  ["Does Bitly's free plan show click stats?", "No. Bitly's Free plan has no click history; click data starts on the Core plan at $10 a month, billed yearly. On Linki, click stats are free."],
+  ['Is there an ad page before the link opens?', 'No. A Linki short link uses a plain 302 redirect straight to the destination, with no ad page or countdown.'],
+  ['How does Linki know which links are mine without an account?', 'When you create your first link, Linki sets a cookie in your browser. It lasts a year and renews every time you visit. If you clear it or switch browsers, the list is hidden and cannot be recovered, because there is no account.'],
+  ['Do Linki links expire?', 'No. Linki short links do not expire.'],
+  ['What does Linki not do?', "Linki doesn't offer custom domains or QR codes, and it doesn't record countries or referrers. If you need those, Bitly's paid plans offer them."],
+];
+const FAQ_VI = [
+  ['Linki là gì?', 'Linki là công cụ rút gọn link miễn phí tại linki.ing. Bạn dán link dài, tự đặt tên phía sau linki.ing/ nếu muốn, và nhận link ngắn kèm thống kê lượt click. Không cần tài khoản, không cần email, không có gói trả phí.'],
+  ['Có công cụ thay thế Bitly miễn phí, không cần đăng ký không?', 'Có. Linki tạo link ngắn mà không cần tài khoản hay email. Bitly bắt buộc phải có tài khoản mới tạo được link. Linki còn cho xem thống kê click và đặt tên link tùy chỉnh miễn phí.'],
+  ['Làm sao xem lượt click của link miễn phí?', 'Tạo link ngắn trên Linki rồi chia sẻ. Linki hiển thị số lượt click và số người xem duy nhất theo từng ngày cho mỗi link, hoàn toàn miễn phí. Bot và bản xem trước link (ví dụ của Zalo, Facebook) không được tính.'],
+  ['Có thể tự đặt tên link rút gọn miễn phí không?', 'Có. Khi tạo link, gõ tên bạn muốn phía sau linki.ing/, ví dụ linki.ing/khuyenmai. Bạn có thể đổi tên sau, và tên cũ sẽ tự chuyển sang tên mới.'],
+  ['Gói miễn phí của Bitly có xem được lượt click không?', 'Không. Gói Free của Bitly không có lịch sử click; dữ liệu click bắt đầu từ gói Core, 10 USD/tháng, thanh toán theo năm. Trên Linki, xem thống kê click là miễn phí.'],
+  ['Có trang quảng cáo trước khi mở link không?', 'Không. Link ngắn của Linki dùng chuyển hướng 302 thẳng đến trang đích, không có trang quảng cáo hay đếm ngược.'],
+  ['Không có tài khoản thì Linki biết link nào là của tôi bằng cách nào?', 'Khi bạn tạo link đầu tiên, Linki lưu một cookie trong trình duyệt. Cookie có hạn một năm và tự gia hạn mỗi lần bạn truy cập. Nếu xóa cookie hoặc đổi trình duyệt, danh sách sẽ bị ẩn và không khôi phục được, vì không có tài khoản.'],
+  ['Link của Linki có hết hạn không?', 'Không. Link rút gọn của Linki không hết hạn.'],
+  ['Linki chưa làm được gì?', 'Linki chưa hỗ trợ tên miền riêng và mã QR, và không ghi nhận quốc gia hay nguồn truy cập. Nếu cần những tính năng đó, các gói trả phí của Bitly có hỗ trợ.'],
+];
+
+async function homePage(request, env, url, state = {}, vi = false) {
   const owner = getOwner(request);
   const offset = tzOffset(request);
   const links = owner.isNew ? [] : await listLinks(env, owner.id, 5);
@@ -800,13 +936,15 @@ async function homePage(request, env, url, state = {}) {
   const error = state.error ? `<p class="error" role="alert">${esc(state.error)}</p>` : '';
   // The example card and chips show the real host when it is short (linki.ing).
   const shortHost = url.host.length <= 16 ? url.host : 'linki';
+  const previewCap = vi ? 'Link ngắn của bạn' : 'Your short link';
+  const clicksLabel = vi ? 'lượt click' : 'clicks';
   const preview = `
       <div class="rc pv" aria-hidden="true">
-        <p class="cap">Your short link</p>
+        <p class="cap">${previewCap}</p>
         <p class="ex" data-pre="${esc(shortHost)}/">${esc(shortHost)}/hello</p>
         <div class="foot">
           <div class="bars"><span style="height:34%"></span><span style="height:55%"></span><span style="height:42%"></span><span style="height:70%"></span><span style="height:48%"></span><span style="height:84%"></span><span style="height:100%"></span></div>
-          <p class="n"><span class="cnt">128</span> <small>clicks</small></p>
+          <p class="n"><span class="cnt">128</span> <small>${clicksLabel}</small></p>
         </div>
       </div>`;
   // Decorative only: example chips that scroll under the hero. The list is
@@ -816,30 +954,45 @@ async function homePage(request, env, url, state = {}) {
   ).join('');
   const marquee = `
     <div class="mq" aria-hidden="true"><div class="mqt"><div class="mqg">${chips}</div><div class="mqg">${chips}</div></div></div>`;
+  const points = vi ? USPS_VI : USPS;
   const usps = `
     <section class="usp" aria-labelledby="usp-h">
-      <h2 id="usp-h" class="sr">Why Linki</h2>
-      <ul>${USPS.map(
+      <h2 id="usp-h" class="sr">${vi ? 'Vì sao Linki' : 'Why Linki'}</h2>
+      <ul>${points.map(
         ([tile, icon, title, text]) =>
-          `<li><span class="ic ${tile}" aria-hidden="true"><svg viewBox="0 0 20 20">${icon}</svg></span><h3>${title}</h3><p>${noOrphan(text)}</p></li>`
+          `<li><span class="ic ${tile}" aria-hidden="true"><svg viewBox="0 0 20 20">${icon}</svg></span><h3>${title}</h3><p>${vi ? markup(text) : noOrphan(text)}</p></li>`
       ).join('')}</ul>
     </section>`;
+  const h1 = vi
+    ? 'Rút gọn link miễn phí, không cần đăng ký'
+    : 'a very good alternative to <span class="hl">bitly</span>';
+  const lede = vi
+    ? 'Dán link, tự đặt tên, xem ai bấm vào. Miễn phí, không cần đăng ký.'
+    : noOrphan('Paste a URL, name the link your way, see who clicks. Free, no sign-up.');
+  const urlLabel = vi ? 'Link đích' : 'Destination URL';
+  const urlPlaceholder = vi ? 'Dán link dài' : 'Paste a long URL';
+  const nameLabel = vi ? 'Tên tùy chỉnh cho link ngắn (không bắt buộc)' : 'Custom name for your short link (optional)';
+  const namePlaceholder = vi ? 'ten-cua-ban (không bắt buộc)' : 'your-name (optional)';
+  const submitLabel = vi ? 'Tạo link' : 'Create link';
+  const recent = vi ? 'Link gần đây' : 'Recent links';
+  const seeAll = vi ? 'Xem tất cả' : 'See all';
   const body = `
     <div class="hero${created ? ' has' : ''}">
       <section>
-        <h1>a very good alternative to <span class="hl">bitly</span></h1>
-        <p class="lede">${noOrphan('Paste a URL, name the link your way, see who clicks. Free, no sign-up.')}</p>
+        <h1>${h1}</h1>
+        <p class="lede">${lede}</p>
+        <p class="note">${markup(vi ? DEFINITION_VI : DEFINITION_EN)}</p>
         <form method="post" action="/create" class="create">
-          <label class="sr" for="url">Destination URL</label>
+          <label class="sr" for="url">${urlLabel}</label>
           <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autofocus required
-            placeholder="Paste a long URL" maxlength="${MAX_URL_LENGTH}" value="${esc(state.rawUrl || '')}">
-          <label class="sr" for="name">Custom name for your short link (optional)</label>
+            placeholder="${urlPlaceholder}" maxlength="${MAX_URL_LENGTH}" value="${esc(state.rawUrl || '')}">
+          <label class="sr" for="name">${nameLabel}</label>
           <div class="namef">
             <span class="pre" aria-hidden="true"><bdi>${esc(url.host)}/</bdi></span>
             <input id="name" name="name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"
-              placeholder="your-name (optional)" maxlength="60" value="${esc(state.name || '')}">
+              placeholder="${namePlaceholder}" maxlength="60" value="${esc(state.name || '')}">
           </div>
-          <button class="primary" type="submit">Create link</button>
+          <button class="primary" type="submit">${submitLabel}</button>
         </form>
         ${error}
       </section>
@@ -849,15 +1002,16 @@ async function homePage(request, env, url, state = {}) {
     ${
       links.length
         ? `<section>
-            <div class="sectionhead"><h2>Recent links</h2><a href="/links">See all</a></div>
+            <div class="sectionhead"><h2>${recent}</h2><a href="/links">${seeAll}</a></div>
             ${linkList(links, url.origin, offset)}
             ${mcpLine(mcp, url)}
           </section>`
         : ''
     }
-    ${usps}`;
+    ${usps}
+    ${vi ? faqDetails(FAQ_VI) : ''}`;
   const status = state.status || 200;
-  return page(HOME_TITLE, body, {
+  return page(vi ? VI_TITLE : HOME_TITLE, body, {
     owner,
     url,
     status,
@@ -867,6 +1021,22 @@ async function homePage(request, env, url, state = {}) {
     review: await reviewOn(request, env),
     request,
     env,
+    jsonLd: vi
+      ? [appGraph(url.origin, true), faqLd('vi', FAQ_VI)]
+      : [appGraph(url.origin, false)],
+  });
+}
+
+async function faqPage(request, env, url) {
+  const rows = FAQ_EN.map(([q, a]) => `<h2>${markup(q)}</h2><p>${markup(a)}</p>`).join('');
+  const body = `<section class="doc" id="faq"><h1>Questions</h1>${rows}</section>`;
+  return page(FAQ_TITLE, body, {
+    url,
+    request,
+    env,
+    owner: getOwner(request),
+    review: await reviewOn(request, env),
+    jsonLd: [faqWebPage(url.origin), faqLd('en', FAQ_EN)],
   });
 }
 
@@ -1129,6 +1299,16 @@ function pngResponse(body) {
   });
 }
 
+function staticText(body, contentType) {
+  return new Response(body, {
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 function gaHead(linkCreated, nonce, traffic) {
   // A data-center request never loads Analytics, so a cloud IP cannot send
   // link_created. An internal browser still loads it, tagged so GA4's Internal
@@ -1149,33 +1329,82 @@ function gaHead(linkCreated, nonce, traffic) {
 `;
 }
 
-// The plain homepage is the only indexable page. A homepage with a query string
-// (a short link that points at Linki lands here) stays noindex, but still sends
-// the share tags. Without them, Threads and the rest draw a blank card.
-// og:url and canonical always drop the query.
-function seoHead(title, url, { home = false, index = false } = {}) {
+// Pages a search engine may index. A query string stays noindex (a short link
+// that points at Linki lands on /?...) but still sends the share tags.
+// og:url and canonical drop the query. Other HTML pages send share tags too,
+// and stay noindex. Their description falls back to the home sentence so a
+// card is never blank.
+const SEO = {
+  '/': {
+    description:
+      'Free URL shortener with no account. Choose your own short link name, see how many people click, no ads, no paid plan.',
+    hreflang: true,
+    locale: 'en_US',
+  },
+  '/vi': {
+    description:
+      'Rút gọn link miễn phí, không cần tài khoản. Tự đặt tên link ngắn, xem bao nhiêu người đã bấm, không quảng cáo, không gói trả phí.',
+    hreflang: true,
+    locale: 'vi_VN',
+    lang: 'vi',
+  },
+  '/faq': {
+    description:
+      "Answers about Linki: free URL shortener with no account, free custom names, daily click stats, no ads, links that don't expire.",
+    locale: 'en_US',
+  },
+  '/privacy': {
+    description:
+      'What Linki stores when you create or click a short link: no account, no email, no raw IP addresses.',
+    locale: 'en_US',
+  },
+  '/support': {
+    description:
+      'How to get help with Linki: open a GitHub issue. There is no email support and no account to recover.',
+    locale: 'en_US',
+  },
+  '/docs/mcp': {
+    description:
+      'Connect Linki to Claude, ChatGPT or Cursor to create short links and read click counts. No account needed.',
+    locale: 'en_US',
+  },
+};
+
+function hreflangTags(origin) {
+  return `<link rel="alternate" hreflang="en" href="${attr(origin)}/">
+<link rel="alternate" hreflang="vi" href="${attr(origin)}/vi">
+<link rel="alternate" hreflang="x-default" href="${attr(origin)}/">`;
+}
+
+function seoHead(title, url, { index = false, jsonLd = '' } = {}) {
   const origin = url ? url.origin : 'https://linki.ing';
-  const homeUrl = `${origin}/`;
+  const path = url ? url.pathname : '/';
+  const seo = SEO[path];
   const image = `${origin}/og.png`;
-  const pageUrl = home || !url ? homeUrl : `${origin}${url.pathname}`;
+  const pageUrl = path === '/' || !url ? `${origin}/` : `${origin}${path}`;
+  const description = seo ? seo.description : SEO['/'].description;
   const robots = index ? '' : '<meta name="robots" content="noindex">\n';
-  const homeTags = home
-    ? `<meta name="description" content="${esc(HOME_DESCRIPTION)}">\n<link rel="canonical" href="${esc(homeUrl)}">\n`
+  const own = seo
+    ? `<meta name="description" content="${attr(description)}">\n<link rel="canonical" href="${attr(pageUrl)}">\n`
     : '';
-  return `${robots}${homeTags}<meta property="og:type" content="website">
+  const alternates = seo && seo.hreflang ? `${hreflangTags(origin)}\n` : '';
+  const locale = seo ? seo.locale : 'en_US';
+  return `${robots}${own}${alternates}<meta property="og:type" content="website">
 <meta property="og:site_name" content="Linki">
-<meta property="og:title" content="${esc(title)}">
-<meta property="og:description" content="${esc(HOME_DESCRIPTION)}">
-<meta property="og:url" content="${esc(pageUrl)}">
-<meta property="og:image" content="${esc(image)}">
+<meta property="og:locale" content="${locale}">
+<meta property="og:title" content="${attr(title)}">
+<meta property="og:description" content="${attr(description)}">
+<meta property="og:url" content="${attr(pageUrl)}">
+<meta property="og:image" content="${attr(image)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="${esc(HOME_TITLE)}">
+<meta property="og:image:alt" content="${attr(SHARE_IMAGE_ALT)}">
 <meta property="og:image:type" content="image/png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${esc(title)}">
-<meta name="twitter:description" content="${esc(HOME_DESCRIPTION)}">
-<meta name="twitter:image" content="${esc(image)}">`;
+<meta name="twitter:title" content="${attr(title)}">
+<meta name="twitter:description" content="${attr(description)}">
+<meta name="twitter:image" content="${attr(image)}">
+${jsonLd}`;
 }
 
 function contentSecurityPolicy(nonce, formAction = '') {
@@ -1196,17 +1425,29 @@ function contentSecurityPolicy(nonce, formAction = '') {
   ].join('; ');
 }
 
-function page(title, body, { owner, url, status = 200, linkCreated = false, mcpToken, index = false, review = false, request, env, formAction = '', mainClass = 'panel', bodyClass = '', extraScript = '' } = {}) {
+function siteFooter(path) {
+  let links = '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/support">Support</a>';
+  if (path === '/') links += '<a href="/faq">FAQ</a><a href="/vi">Tiếng Việt</a>';
+  else if (path === '/vi') links += '<a href="/">English</a>';
+  return `<footer class="sitefoot">${links}</footer>`;
+}
+
+function page(title, body, { owner, url, status = 200, linkCreated = false, mcpToken, index = false, review = false, request, env, formAction = '', mainClass = 'panel', bodyClass = '', extraScript = '', jsonLd = null } = {}) {
   const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
   const traffic = request ? classifyTraffic(request, env || {}) : 'human';
-  const fullTitle = title.startsWith('Linki —') ? title : `${title} — Linki`;
+  const path = url ? url.pathname : '';
+  const lang = (SEO[path] && SEO[path].lang) || 'en';
+  // Listed pages are indexable when the response is the page itself. A query
+  // or an error stays out. Every other page stays noindex unless a caller asks.
+  const indexable = SEO[path] ? status === 200 && !url.search : index;
+  const fullTitle = title.startsWith('Linki —') || title.startsWith('Linki FAQ:') ? title : `${title} — Linki`;
   const bodyClasses = [review ? 'review-on' : '', bodyClass].filter(Boolean).join(' ');
   const html = `<!doctype html>
-<html lang="en">
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${seoHead(fullTitle, url, { home: Boolean(url && url.pathname === '/'), index })}
+${seoHead(fullTitle, url, { index: indexable, jsonLd: jsonLdScripts(jsonLd, nonce) })}
 <title>${esc(fullTitle)}</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512">
@@ -1219,7 +1460,7 @@ ${gaHead(linkCreated, nonce, traffic)}<link rel="preconnect" href="https://fonts
 <body${bodyClasses ? ` class="${bodyClasses}"` : ''}>
 <header><a class="brand" href="/">${LOGO_SVG.replace('<svg ', '<svg aria-hidden="true" ')}Linki</a><nav><a class="pill" href="/links"${url && url.pathname.startsWith('/links') ? ' aria-current="page"' : ''}>Your links</a></nav></header>
 <main class="${esc(mainClass)}">${body}</main>
-<footer class="sitefoot"><a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/support">Support</a></footer>
+${siteFooter(path)}
 ${extraScript ? `<script nonce="${nonce}">${extraScript}</script>\n` : ''}<script nonce="${nonce}">${JS}</script>
 ${review ? `<script nonce="${nonce}">${REVIEW_JS}</script>\n` : ''}</body>
 </html>`;
@@ -2403,6 +2644,128 @@ function esc(value) {
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
   );
+}
+
+// Body copy that must match a spec sentence. Apostrophes stay, so a quote of
+// the raw HTML is the same string as the JSON-LD.
+function markup(value) {
+  return String(value).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+}
+
+// Attribute text. A double-quoted attribute can keep an apostrophe.
+function attr(value) {
+  return String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+}
+
+function faqDetails(items) {
+  const rows = items.map(([q, a]) => `<h3>${markup(q)}</h3><p>${markup(a)}</p>`).join('');
+  return `<details class="faq"><summary>Câu hỏi thường gặp</summary>${rows}</details>`;
+}
+
+function jsonLdScripts(blocks, nonce) {
+  if (!blocks || !blocks.length) return '';
+  return blocks
+    .map((block) => {
+      const json = JSON.stringify(block).replace(/</g, '\\u003c');
+      return `<script type="application/ld+json" nonce="${nonce}">${json}</script>`;
+    })
+    .join('\n');
+}
+
+function appGraph(origin, vi) {
+  const org = `${origin}/#org`;
+  const app = vi
+    ? {
+        description:
+          'Rút gọn link miễn phí, không cần tài khoản. Tự đặt tên sau linki.ing/, xem số người bấm, không quảng cáo, không có gói trả phí.',
+        featureList: [
+          'Không cần đăng ký hay email',
+          'Đặt tên link tùy chỉnh miễn phí',
+          'Xem lượt click và người xem duy nhất theo ngày miễn phí (không tính bot và link preview)',
+          'Chuyển hướng 302 trực tiếp, không trang quảng cáo',
+          'Link không hết hạn',
+          'Dùng được trong Claude, ChatGPT và Cursor qua MCP',
+        ],
+        inLanguage: 'vi',
+        id: `${origin}/vi#app`,
+        url: `${origin}/vi`,
+      }
+    : {
+        description:
+          'Free URL shortener with no account. Choose a custom name after linki.ing/, see daily clicks, no ads, no paid plan, links that do not expire.',
+        featureList: [
+          'No sign-up or email',
+          'Free custom short link names',
+          'Free daily clicks and daily unique visitors per link (bots and link previews not counted)',
+          'Plain 302 redirect, no ad page',
+          'Links do not expire',
+          'Works with Claude, ChatGPT and Cursor via MCP',
+        ],
+        inLanguage: 'en',
+        id: `${origin}/#app`,
+        url: `${origin}/`,
+      };
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': org,
+        name: 'Linki',
+        url: `${origin}/`,
+        logo: `${origin}/icon-512.png`,
+        sameAs: [REPO_URL],
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${origin}/#website`,
+        name: 'Linki',
+        url: `${origin}/`,
+        inLanguage: ['en', 'vi'],
+        publisher: { '@id': org },
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': app.id,
+        name: 'Linki',
+        url: app.url,
+        description: app.description,
+        applicationCategory: 'UtilitiesApplication',
+        operatingSystem: 'Web',
+        inLanguage: app.inLanguage,
+        image: `${origin}/og.png`,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        featureList: app.featureList,
+        publisher: { '@id': org },
+      },
+    ],
+  };
+}
+
+function faqLd(lang, items) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    inLanguage: lang,
+    mainEntity: items.map(([name, text]) => ({
+      '@type': 'Question',
+      name,
+      acceptedAnswer: { '@type': 'Answer', text },
+    })),
+  };
+}
+
+function faqWebPage(origin) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${origin}/faq#page`,
+    url: `${origin}/faq`,
+    name: FAQ_TITLE,
+    inLanguage: 'en',
+    about: { '@id': `${origin}/#app` },
+    isPartOf: { '@id': `${origin}/#website` },
+  };
 }
 
 // Keep the last two words together. text-wrap balances the lines in current
@@ -5108,6 +5471,10 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;wi
 .doc p,.doc li{margin-top:10px}
 .doc ul{margin:0;padding-left:1.2em}
 .doc code{font-family:var(--mono);font-size:.92em}
+.faq{margin-top:36px;padding-top:22px;border-top:1px solid var(--line-soft)}
+.faq summary{cursor:pointer;font:700 18px/1.3 var(--display)}
+.faq h3{margin:16px 0 0;font:700 16px/1.3 var(--ui);letter-spacing:0}
+.faq p{margin-top:4px;font-size:14px;color:var(--muted)}
 body.consent main.approve-wrap{flex:1 0 auto;display:flex;align-items:center;align-items:safe center;justify-content:center;width:100%;max-width:none;margin:0;padding:24px 16px;background:transparent;border-radius:0}
 .approve{width:min(440px,100%);padding:28px 24px 18px;background:var(--surface);border-radius:26px;text-align:center}
 .approve .pair{display:flex;align-items:center;justify-content:center;margin:0 0 18px}
