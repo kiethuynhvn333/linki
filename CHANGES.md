@@ -1,3 +1,16 @@
+# Answer pages (30 Nov 2026)
+
+Search and answer engines can quote Linki. The home page stays the same page it was, plus one short paragraph.
+
+- The home page, under the tagline, says what Linki is. The footer on that page links to FAQ and Tiếng Việt. Nothing else was added to the home page.
+- `/faq` is the English questions page (nine questions, in the HTML). `/vi` is the same home page in Vietnamese, with the questions collapsed at the bottom. Both send FAQ structured data that uses the same sentences.
+- The home page and `/vi` also send organization and app structured data, language alternates, and their own titles and descriptions. Privacy, Support, and Connect an agent now have a description and a canonical URL too.
+- `/llms.txt` and `/sitemap.xml` list the public pages. `robots.txt` allows those pages, including for the named AI crawlers, and points at the sitemap. Short links stay closed. The link-preview group is unchanged.
+- `vi`, `en`, `vs`, `faq`, `pricing`, `compare`, `llms.txt`, `sitemap.xml`, and `robots.txt` are reserved names. A page address is served before a short link. A dot is not a name character, so `llms.txt` cannot be created as a short name.
+- Comparison pages (`/vs/bitly`) are not in this change.
+
+No database change.
+
 # Connector icons (29 Nov 2026)
 
 Claude and ChatGPT show a logo in the connector list when `initialize` returns `serverInfo.icons`.
