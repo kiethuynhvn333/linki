@@ -815,6 +815,7 @@ test('the home page no longer shows the definition, and keeps the share data', a
   const form = html.indexOf('<form method="post" action="/create"');
   assert.ok(lede !== -1 && form !== -1 && lede < form);
   assert.doesNotMatch(html.slice(lede, form), /<p class="note"/);
+  assert.match(html, /<main class="panel home">/);
   assert.match(html, /<nav><a class="pill" href="\/links">Your links<\/a><\/nav>/);
   assert.match(html, /<footer class="sitefoot">.*<a href="\/faq">FAQ<\/a><a href="\/vi">Tiếng Việt<\/a><\/footer>/);
   assert.doesNotMatch(html, /href="\/vs\/bitly"/);
@@ -849,6 +850,7 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   assert.equal(faq.status, 200);
   const faqHtml = await faq.text();
   assert.match(faqHtml, /<html lang="en">/);
+  assert.match(faqHtml, /<main class="panel">/);
   assert.match(faqHtml, /<title>Linki FAQ: free short links, click stats, no sign-up<\/title>/);
   assert.match(faqHtml, /<link rel="canonical" href="https:\/\/linki\.test\/faq">/);
   assert.match(faqHtml, /links that don't expire/);
@@ -880,6 +882,7 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   const viForm = viHtml.indexOf('<form method="post" action="/create"');
   assert.ok(viLede !== -1 && viForm !== -1 && viLede < viForm);
   assert.doesNotMatch(viHtml.slice(viLede, viForm), /<p class="note"/);
+  assert.match(viHtml, /<main class="panel home">/);
   assert.match(viHtml, /<nav><a class="pill" href="\/links">Link của bạn<\/a><\/nav>/);
   assert.match(
     viHtml,

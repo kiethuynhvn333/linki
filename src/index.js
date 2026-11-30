@@ -1015,6 +1015,9 @@ async function homePage(request, env, url, state = {}, vi = false) {
     review: await reviewOn(request, env),
     request,
     env,
+    // The shared panel grows to fill the window. On the home page that paints
+    // a blank white block under the feature cards, so this page stays content height.
+    mainClass: 'panel home',
     jsonLd: vi
       ? [appGraph(url.origin, true), faqLd('vi', FAQ_VI)]
       : [appGraph(url.origin, false)],
@@ -5458,6 +5461,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;wi
 .pill{display:inline-flex;align-items:center;height:38px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-weight:600;font-size:14px;text-decoration:none}
 .pill[aria-current]{background:var(--pressed)}
 .panel{flex:1 0 auto;width:calc(100% - 40px);max-width:1040px;margin:0 auto 28px;padding:34px 36px;background:var(--surface);border-radius:26px}
+.panel.home{flex-grow:0}
 .sitefoot{display:flex;flex-wrap:wrap;gap:8px 18px;width:100%;max-width:1080px;margin:0 auto;padding:0 20px 28px;color:var(--muted);font-size:13px}
 .sitefoot a{color:var(--muted)}
 .doc{max-width:68ch}
