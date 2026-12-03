@@ -10,8 +10,10 @@ import { Miniflare, createFetchMock } from 'miniflare';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ORIGIN = 'https://linki.test';
-// Same rule as wrangler.toml: PNG imports are binary Data modules.
+// Same rule as wrangler.toml: PNG imports are binary Data modules. Wrangler
+// treats every .js file as an ES module (src/qr.js); Miniflare needs to be told.
 const MODULE_RULES = [
+  { type: 'ESModule', include: ['**/*.js'] },
   { type: 'Data', include: ['**/*.png'], fallthrough: true },
   { type: 'Text', include: ['**/*.svg'], fallthrough: true },
 ];

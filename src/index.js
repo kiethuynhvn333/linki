@@ -6,6 +6,7 @@ import ogImage from '../assets/og.png';
 import appleTouchIcon from '../assets/apple-touch-icon.png';
 import icon512 from '../assets/icon-512.png';
 import iconSvg from '../assets/icon.svg';
+import { renderQrSvg, renderQrPng } from './qr.js';
 
 const PNG_ASSETS = {
   '/og.png': ogImage,
@@ -37,6 +38,9 @@ const CODE = '[a-z0-9][a-z0-9-]{1,38}[a-z0-9]';
 const CODE_RE = new RegExp(`^${CODE}$`);
 const SHORT_RE = new RegExp(`^/(${CODE})$`);
 const DETAIL_RE = new RegExp(`^/links/(${CODE})$`);
+// QR scans and QR images. q and qr are shorter than a custom name, so no link can take them.
+const QR_SCAN_RE = new RegExp(`^/q/(${CODE})$`);
+const QR_IMAGE_RE = new RegExp(`^/qr/(${CODE})\\.(svg|png)$`);
 const DELETE_RE = new RegExp(`^/links/(${CODE})/delete$`);
 const RENAME_RE = new RegExp(`^/links/(${CODE})/rename$`);
 // A rename rewrites the link's click rows, so a link with more clicks than this keeps its name.
@@ -119,7 +123,9 @@ const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><d
 // /links must not hide /links-news. Training crawlers that are not named
 // (meta-externalagent, CCBot, Iframely-Training) keep the * group. In the
 // preview group, Disallow comes before Allow: / so a reader that stops at the
-// first match still blocks private routes.
+// first match still blocks private routes. QR scans (/q/:code) and QR images
+// (/qr/:code.svg, /qr/:code.png) are public like short links: the * and AI
+// groups end with Disallow: /, and the preview group may read them.
 const ROBOTS_TXT = [
   '# Search engines and everything else',
   'User-agent: *',
@@ -305,6 +311,12 @@ const worker = {
       // Brand images. These are not short links, so a fetch is never counted as a click.
       if (PNG_ASSETS[path] && method === 'GET') return pngResponse(PNG_ASSETS[path]);
       if (path === '/robots.txt') return new Response(ROBOTS_TXT);
+      // QR scans count as clicks with src 'qr'. QR images are never counted.
+      // Both ignore capitals, like short links.
+      const qrScan = path.toLowerCase().match(QR_SCAN_RE);
+      if (qrScan && method === 'GET') return redirect(request, env, ctx, qrScan[1], 'qr');
+      const qrImage = path.toLowerCase().match(QR_IMAGE_RE);
+      if (qrImage && method === 'GET') return qrImageResponse(request, env, url, qrImage[1], qrImage[2]);
       const detail = path.match(DETAIL_RE);
       if (detail && method === 'GET') return detailPage(request, env, url, detail[1]);
       const del = path.match(DELETE_RE);
@@ -388,30 +400,41 @@ function sameOrigin(request, url) {
 
 // ---------- redirect ----------
 
-async function redirect(request, env, ctx, code) {
-  let link = await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
+// Future unsafe-link check hooks here. A blocked destination must be
+// treated the same as a turned-off link: no /q/ redirect and no QR image.
+function linkIsServable(link) {
+  return Boolean(link) && link.status === 'active';
+}
+
+// The link a public path points at, or null. A renamed name forwards to the
+// link's current code. A deleted name does not.
+async function findPublicLink(env, code) {
+  const link = await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
     .bind(code)
     .first();
-  if (!link) {
-    // A renamed name forwards to the link's current code. A deleted name does not.
-    // This read is the only extra work: a plain visit writes nothing but the click below.
-    const retired = await env.DB.prepare('SELECT link_code FROM retired_names WHERE code = ?')
-      .bind(code)
-      .first();
-    if (retired && retired.link_code) {
-      link = await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
-        .bind(retired.link_code)
-        .first();
-    }
-  }
+  if (link) return link;
+  // This read is the only extra work: a plain visit writes nothing but the click.
+  const retired = await env.DB.prepare('SELECT link_code FROM retired_names WHERE code = ?')
+    .bind(code)
+    .first();
+  if (!retired || !retired.link_code) return null;
+  return await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
+    .bind(retired.link_code)
+    .first();
+}
+
+// src is null for a short link and 'qr' for a QR scan (/q/<code>).
+async function redirect(request, env, ctx, code, src = null) {
+  const link = await findPublicLink(env, code);
   if (!link) {
     return await messagePage(request, env, 404, 'Link not found', 'This short link does not exist.');
   }
-  if (link.status !== 'active') {
+  if (!linkIsServable(link)) {
     return await messagePage(request, env, 410, 'Link unavailable', 'This short link has been turned off.');
   }
   if (shouldCount(request)) {
-    ctx.waitUntil(recordClick(request, env, link.code));
+    // Always the current code, so a scan of a renamed QR code lands on the link.
+    ctx.waitUntil(recordClick(request, env, link.code, src));
   }
   // 302 + no-store so browsers never cache the redirect and every click is counted.
   return new Response(null, {
@@ -474,7 +497,7 @@ function shouldCount(request) {
   return request.method === 'GET' && !isAutomated(request);
 }
 
-async function recordClick(request, env, code) {
+async function recordClick(request, env, code, src = null) {
   if (isAutomated(request)) return;
   const traffic = classifyTraffic(request, env);
   const now = Math.floor(Date.now() / 1000);
@@ -494,9 +517,41 @@ async function recordClick(request, env, code) {
        WHERE code = ?`
     ).bind(code, visitor, code),
     env.DB.prepare(
-      'INSERT INTO clicks (code, ts, visitor_hash, traffic) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM links WHERE code = ?)'
-    ).bind(code, now, visitor, traffic, code),
+      'INSERT INTO clicks (code, ts, visitor_hash, traffic, src) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM links WHERE code = ?)'
+    ).bind(code, now, visitor, traffic, src, code),
   ]);
+}
+
+// ---------- QR images ----------
+
+// Public, like the short link. The image encodes the scan URL for the name in
+// the path, so a QR code printed before a rename keeps working. A missing or
+// turned-off link gets a 404 with no image.
+async function qrImageResponse(request, env, url, code, format) {
+  const link = await findPublicLink(env, code);
+  if (!linkIsServable(link)) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  const text = `${url.origin}/q/${code}`;
+  const headers = new Headers({
+    'Cache-Control': 'public, max-age=86400',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  if (url.searchParams.get('dl') === '1') {
+    headers.set('Content-Disposition', `attachment; filename="linki-${code}.${format}"`);
+  }
+  if (format === 'svg') {
+    headers.set('Content-Type', 'image/svg+xml; charset=utf-8');
+    return new Response(renderQrSvg(text), { headers });
+  }
+  headers.set('Content-Type', 'image/png');
+  return new Response(await renderQrPng(text), { headers });
+}
+
+// Inline QR for a page. role and label make it one image for screen readers.
+function qrInline(origin, code, label) {
+  return renderQrSvg(`${origin}/q/${code}`).replace(
+    '<svg ',
+    `<svg role="img" aria-label="${esc(label)}" focusable="false" `
+  );
 }
 
 // Click ids grow with time, so the oldest rows have the lowest ids. This reads at
@@ -519,11 +574,14 @@ async function createLink(request, env, url) {
   try {
     form = await request.formData();
   } catch {
+    // The body could not be read, so lang=vi is not known either. English is shown.
     return homePage(request, env, url, {
       error: 'That request could not be read. Please try again.',
       status: 400,
     });
   }
+  // Only the /vi form sends lang=vi. The English form sends nothing.
+  const vi = String(form.get('lang') || '') === 'vi';
   const rawUrl = String(form.get('url') || '').trim();
   const rawName = String(form.get('name') || '').trim();
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
@@ -538,11 +596,12 @@ async function createLink(request, env, url) {
     traffic: classifyTraffic(request, env),
   });
   if (made.error) {
-    return homePage(request, env, url, { error: made.error, rawUrl, name: rawName, status: made.status });
+    return homePage(request, env, url, { error: made.error, rawUrl, name: rawName, status: made.status }, vi);
   }
 
   const asked = made.taken ? `&asked=${made.taken}` : '';
-  const headers = new Headers({ Location: `/?new=${made.code}${asked}`, 'Cache-Control': 'no-store' });
+  const home = vi ? '/vi' : '/';
+  const headers = new Headers({ Location: `${home}?new=${made.code}${asked}`, 'Cache-Control': 'no-store' });
   setOwnerCookie(headers, owner, url);
   return new Response(null, { status: 303, headers });
 }
@@ -914,17 +973,21 @@ async function homePage(request, env, url, state = {}, vi = false) {
     if (link) {
       const shortUrl = `${url.origin}/${link.code}`;
       const asked = url.searchParams.get('asked') || '';
+      const takenText = vi
+        ? 'đã được dùng, nên link của bạn có thêm đuôi ngắn. Bạn có thể đổi tên ở trên.'
+        : 'was already taken, so your link has a short ending. You can change the name above.';
       const note =
         CODE_RE.test(asked) && asked !== link.code
-          ? `<p class="tk">“${esc(asked)}” ${noOrphan('was already taken, so your link has a short ending. You can change the name above.')}</p>`
+          ? `<p class="tk">“${esc(asked)}” ${noOrphan(takenText)}</p>`
           : '';
       created = `
       <section class="rc" aria-live="polite">
-        <p class="cap">Your short link is ready</p>
+        <p class="cap">${vi ? 'Link ngắn của bạn đã sẵn sàng' : 'Your short link is ready'}</p>
         ${renameForm(link, url, 'home')}
-        <p class="go">Goes to ${esc(truncate(link.destination, 70))}</p>
+        <p class="go">${vi ? 'Dẫn tới' : 'Goes to'} ${esc(truncate(link.destination, 70))}</p>
         ${note}
-        <button type="button" class="cl" data-copy="${esc(shortUrl)}">Copy link</button>
+        <button type="button" class="cl" data-copy="${esc(shortUrl)}">${vi ? 'Sao chép link' : 'Copy link'}</button>
+        ${qrBox(link.code, url, vi)}
       </section>`;
     }
   }
@@ -976,7 +1039,7 @@ async function homePage(request, env, url, state = {}, vi = false) {
       <section>
         <h1>${h1}</h1>
         <p class="lede">${lede}</p>
-        <form method="post" action="/create" class="create">
+        <form method="post" action="/create" class="create">${vi ? '\n          <input type="hidden" name="lang" value="vi">' : ''}
           <label class="sr" for="url">${urlLabel}</label>
           <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autofocus required
             placeholder="${urlPlaceholder}" maxlength="${MAX_URL_LENGTH}" value="${esc(state.rawUrl || '')}">
@@ -1022,6 +1085,27 @@ async function homePage(request, env, url, state = {}, vi = false) {
       ? [appGraph(url.origin, true), faqLd('vi', FAQ_VI)]
       : [appGraph(url.origin, false)],
   });
+}
+
+// The collapsed QR block on the result card. No script: details/summary only.
+function qrBox(code, url, vi) {
+  const label = `${vi ? 'Mã QR cho' : 'QR code for'} ${url.host}/${code}`;
+  return `<details class="qrbox">
+          <summary>${vi ? 'Mã QR' : 'QR code'}</summary>
+          <div class="qrprev">
+            ${qrInline(url.origin, code, label)}
+            ${qrActions(code, vi ? 'Tải về' : 'Download')}
+            <p class="qrcap">${vi ? 'Mỗi lượt quét đều được đếm. Mã QR này không bao giờ hết hạn.' : 'Each scan is counted. This QR code never expires.'}</p>
+          </div>
+        </details>`;
+}
+
+function qrActions(code, downloadLabel) {
+  const c = esc(code);
+  return `<p class="qract">
+              <a class="qr-dl" href="/qr/${c}.png?dl=1" download="linki-${c}.png">${downloadLabel}</a>
+              <a class="qr-svg" href="/qr/${c}.svg?dl=1">SVG</a>
+            </p>`;
 }
 
 async function faqPage(request, env, url) {
@@ -1172,6 +1256,12 @@ async function detailPage(request, env, url, code) {
   )
     .bind(code)
     .first();
+  // QR scans are already in the totals above. This is the people-only part from /q/.
+  const scans = await env.DB.prepare(
+    `SELECT COUNT(*) AS clicks FROM clicks WHERE code = ? AND src = 'qr' AND ${humanClicks()}`
+  )
+    .bind(code)
+    .first();
   const daily = await env.DB.prepare(
     `SELECT CAST((ts + ?) / 86400 AS INTEGER) AS day, COUNT(*) AS clicks, COUNT(DISTINCT visitor_hash) AS uniques
      FROM clicks WHERE code = ? AND ts >= ? AND ${humanClicks()} GROUP BY day`
@@ -1188,7 +1278,12 @@ async function detailPage(request, env, url, code) {
   const max = Math.max(1, ...days.map((d) => d.clicks));
   const totalClicks = Number(people.clicks);
   const uniqueClicks = Number(people.uniques);
+  const qrScans = Number(scans.clicks);
   const shortUrl = `${url.origin}/${link.code}`;
+  // The fourth stat appears only once a scan has been counted.
+  const qrStat = qrScans
+    ? `\n      <div class="stat t4"><span class="label">From QR scans</span><span class="num">${qrScans.toLocaleString('en-US')}</span></div>`
+    : '';
 
   const bars = days
     .map((d) => {
@@ -1212,10 +1307,10 @@ async function detailPage(request, env, url, code) {
       </div>
     </div>
 
-    <div class="stats">
+    <div class="stats${qrScans ? ' with-qr' : ''}">
       <div class="stat t1"><span class="label">Total&nbsp;clicks</span><span class="num">${totalClicks.toLocaleString('en-US')}</span></div>
       <div class="stat t2"><span class="label">Unique&nbsp;clicks</span><span class="num">${uniqueClicks.toLocaleString('en-US')}</span></div>
-      <div class="stat t3"><span class="label">Last&nbsp;${CHART_DAYS}&nbsp;days</span><span class="num">${last30.toLocaleString('en-US')}</span></div>
+      <div class="stat t3"><span class="label">Last&nbsp;${CHART_DAYS}&nbsp;days</span><span class="num">${last30.toLocaleString('en-US')}</span></div>${qrStat}
     </div>
 
     <section class="chartcard">
@@ -1224,6 +1319,14 @@ async function detailPage(request, env, url, code) {
       <div class="axis"><span>${formatDay(days[0].day)}</span><span>Today · ${days[days.length - 1].clicks}</span></div>
     </section>
     <p class="note">${noOrphan(`${offset ? `Days follow your time zone (${utcLabel(offset)}).` : 'Days are in UTC.'} Unique clicks count each visitor once per day. Link previews, known bots, data-center networks and Linki's own checks are not included.`)}</p>
+    <section class="qrcard">
+      <div class="qrprev">${qrInline(url.origin, link.code, `QR code for ${url.host}/${link.code}`)}</div>
+      <div>
+        <h2>QR code</h2>
+        <p>Each scan is counted. This QR code never expires.</p>
+        ${qrActions(link.code, 'Download')}
+      </div>
+    </section>
     <div class="rnz">
       <p>${link.click_count > RENAME_MAX_CLICKS ? esc(noOrphan(RENAME_LOCKED)) : noOrphan('Change the name. The old address keeps working and forwards to the new one.')}</p>
       ${link.click_count > RENAME_MAX_CLICKS ? '' : `<div class="rnw">${renameForm(link, url, 'detail')}</div>`}
@@ -5567,6 +5670,18 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .mcpf strong{color:var(--ink);font-weight:600}
 .cl{align-self:flex-start;height:44px;margin-top:auto;padding:0 22px;border:0;background:#FFFFFF;color:#1E2330;font-weight:700}
 .rc .copied{background:var(--pink);color:var(--on-pink)}
+/* QR code: a text control under Copy, closed until asked for. No script. */
+.qrbox{align-self:flex-start;max-width:100%;margin-top:10px}
+.qrbox summary{display:inline-flex;align-items:center;min-height:44px;font-weight:700;font-size:15px;cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
+.qrbox summary::-webkit-details-marker{display:none}
+.qrbox summary::marker{content:""}
+.qrbox .qrprev{display:grid;justify-items:start;gap:12px;margin-top:4px}
+.qrbox svg{display:block;width:160px;height:160px;border-radius:12px;background:#FFFFFF}
+.qract{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.qr-dl{display:inline-flex;align-items:center;height:38px;padding:0 18px;border-radius:999px;background:#FFFFFF;color:#1E2330;font-weight:700;font-size:14px;text-decoration:none}
+.qr-svg{display:inline-flex;align-items:center;min-height:38px;font-size:14px;font-weight:600}
+.rc .qr-svg{color:inherit}
+.qrcap{font-size:13px;white-space:normal}
 .pv{min-width:0}
 .pv .ex{align-self:flex-start;max-width:100%;min-width:0;margin-top:14px;padding:12px 16px;border-radius:999px;background:#fff;color:#1E2330;font:700 22px/1.2 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv .foot{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin-top:auto;align-self:flex-start;max-width:100%;min-width:0}
@@ -5652,6 +5767,17 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .bar.today span{background:var(--accent);box-shadow:0 0 0 3px var(--paper),0 0 0 5px var(--accent)}
 .axis{display:flex;justify-content:space-between;margin-top:12px;font-size:13px;font-weight:600;color:var(--muted)}
 .note{margin-top:14px;font-size:13px;color:var(--muted)}
+.stats.with-qr{grid-template-columns:repeat(4,minmax(0,1fr))}
+.qrcard{display:flex;align-items:center;gap:24px;margin-top:14px;padding:22px;border-radius:22px;background:var(--paper)}
+.qrcard .qrprev{flex:none}
+.qrcard svg{display:block;width:128px;height:128px;border-radius:10px;background:#FFFFFF}
+.qrcard h2{font-size:22px;letter-spacing:0}
+.qrcard p{margin-top:6px;font-size:14px;color:var(--muted)}
+.qrcard .qract{margin-top:12px}
+.qrcard .qr-dl{background:var(--ink);color:var(--on-ink)}
+.qrcard .qr-svg{color:var(--ink)}
+/* Four stats of 58px numbers need the width. Below it they sit 2 by 2. */
+@media (max-width:820px){.stats.with-qr{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* message pages */
 .msg{display:grid;justify-items:center;padding:8vh 0 24px;text-align:center}
@@ -5742,6 +5868,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .stat{min-height:96px;padding:14px}
   .stat .label{font-size:12px}
   .stat .num{font-size:30px}
+  .qrcard{flex-direction:column;align-items:flex-start;gap:16px;padding:18px}
   .chh h2{font-size:18px}
   .chart{height:140px;gap:3px}
   .status{font-size:72px}

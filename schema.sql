@@ -3,6 +3,8 @@
 -- tables and indexes if they are missing. The campaigns statements at the
 -- bottom match migrations/0005_campaigns.sql. created_via and traffic match
 -- the columns migrations/0006_traffic.sql adds to an existing database.
+-- clicks.src matches migrations/0008_qr_src.sql: NULL for an ordinary click,
+-- 'qr' for a QR scan (/q/<code>).
 
 CREATE TABLE IF NOT EXISTS links (
   code         TEXT PRIMARY KEY,
@@ -25,7 +27,8 @@ CREATE TABLE IF NOT EXISTS clicks (
   code         TEXT NOT NULL,
   ts           INTEGER NOT NULL,
   visitor_hash TEXT,
-  traffic      TEXT
+  traffic      TEXT,
+  src          TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_clicks_code_ts ON clicks (code, ts);
 CREATE INDEX IF NOT EXISTS idx_clicks_code_visitor ON clicks (code, visitor_hash);
