@@ -337,7 +337,10 @@ test('PNG chunk CRCs are correct', async () => {
 
 test('the strict decoder rejects a matrix with one flipped data module', () => {
   const qr = encodeQr('https://linki.ing/q/abc123');
-  const broken = qr.modules.map((r) => r.slice());
-  broken[20][20] = !broken[20][20];
-  assert.throws(() => decodeMatrix(broken), /syndrome|terminator|byte mode/);
+  // (12, 14) and (25, 27) are data modules in a version 3 symbol.
+  for (const [x, y] of [[12, 14], [25, 27]]) {
+    const broken = qr.modules.map((r) => r.slice());
+    broken[y][x] = !broken[y][x];
+    assert.throws(() => decodeMatrix(broken), /syndrome/);
+  }
 });
