@@ -1,3 +1,18 @@
+# QR codes (3 Dec 2026)
+
+Every Linki short link, old and new, has a QR code. No sign-up, no watermark, no ads, no interstitial, no expiry and no scan limit.
+
+- The QR code encodes `https://<host>/q/<code>`, never the destination. `/q/<code>` redirects exactly like `/<code>` (302, `no-store`, no cookie) and records the click with `src = 'qr'`. Bots, link previews, HEAD requests and prefetches are left out the same way they are for short links. A renamed name still forwards, and the scan counts on the current name.
+- `/qr/<code>.svg` and `/qr/<code>.png` are the images: plain `#111111` on white, a 4-module quiet zone, no logo. The PNG is 1-bit and at least 1024 px. Both are public, cached for a day, and never counted. `?dl=1` downloads them. A missing or turned-off link gets a 404 and no image. `linkIsServable` is where a future unsafe-link check plugs in.
+- The encoder is `src/qr.js`, written for Linki with no library: byte mode, versions 1 to 10, error correction Q. Tests decode every code with a separate strict decoder and compare it with python-qrcode.
+- The home page is unchanged until a link has just been made. Then the result card has one collapsed "QR code" control under Copy, with the code, Download (PNG) and an SVG link. The link page has a QR section under the chart and, once a scan has been counted, a fourth stat, "From QR scans". Clicks still include scans.
+- A link made from `/vi` now comes back to `/vi?new=…`, and the result card is in Vietnamese. A mistake on `/vi` shows the Vietnamese form again. `/` is unchanged.
+- The FAQ no longer says Linki has no QR codes, and has four new questions in English and Vietnamese (13 in all). `/llms.txt` says every link has a QR code.
+- The connector has `get_qr_code` (scan URL and image URLs for any live link, public like the image; `format: png` also returns the image). `create_link` also returns `qr_png_url`, `qr_svg_url` and `scan_url`. `list_links`, `link_report` and `clicks_summary` return `qr_scans`, people only.
+- Not in this change: changing a link's destination, colours or logos, per-placement QR tags, printable posters, a `/qr` landing page, and other QR types.
+
+One database change: `migrations/0008_qr_src.sql` adds `clicks.src` (nullable `TEXT`). Old rows stay `NULL` and count as ordinary clicks. `schema.sql` matches. Release order: show the SQL, back up D1, then run `wrangler d1 execute linki --remote --file migrations/0008_qr_src.sql`, and the same for `linki-staging` with `--env staging` after checking its schema. Deploy the Worker only after the column exists; the old code ignores it. Do not use `wrangler d1 migrations apply` or `npm run release` on a remote database.
+
 # Definition paragraph removed (30 Nov 2026)
 
 The paragraph under the tagline is gone on `/` and `/vi`. The tagline is followed by the form again. The meta description, share tags, structured data, language alternates, FAQ and Tiếng Việt footer links, and `/faq` stay. On `/vi` the header button says "Link của bạn" and still opens `/links`.
