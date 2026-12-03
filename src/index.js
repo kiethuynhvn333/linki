@@ -5773,7 +5773,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .qr-dl{display:inline-flex;align-items:center;height:38px;padding:0 18px;border-radius:999px;background:#FFFFFF;color:#1E2330;font-weight:700;font-size:14px;text-decoration:none}
 .qr-svg{display:inline-flex;align-items:center;min-height:38px;font-size:14px;font-weight:600}
 .rc .qr-svg{color:inherit}
-.qrcap{font-size:13px;white-space:normal}
+.qrcap{max-width:70%;font-size:13px;white-space:normal}
 .pv{min-width:0}
 .pv .ex{align-self:flex-start;max-width:100%;min-width:0;margin-top:14px;padding:12px 16px;border-radius:999px;background:#fff;color:#1E2330;font:700 22px/1.2 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv .foot{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin-top:auto;align-self:flex-start;max-width:100%;min-width:0}
@@ -5947,7 +5947,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .rc .rn{font-size:18px}
   .rc .rn.long{font-size:15px}
   .chip .host{display:none}
-  .go,.tk{max-width:100%}
+  .go,.tk,.qrcap{max-width:100%}
   .mcpf{flex-wrap:wrap}
   .mcpf .secondary{flex:1 1 100%}
   .cl{align-self:stretch;margin-top:18px}
