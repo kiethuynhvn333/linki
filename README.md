@@ -42,7 +42,9 @@ The connector only sees this browser's links. Its tools are:
 - `list_links`: your links with total clicks and unique visitors. Both counts are people only.
 - `link_report`: daily clicks for one link (`days` defaults to 30, max 365). People only. `excluded` shows bot, datacenter and internal clicks that were left out. `include_all: true` also returns a total for each label.
 - `clicks_summary`: totals over a date range (`days` defaults to 7, max 365). Same people-only rule, same `excluded` counts, and the same `include_all` option.
-- `create_link`: make a short link (`url`, optional `name`, optional UTM tags, optional `campaign`). A connector can create 10 links an hour and 25 a day.
+- `list_links`, `link_report` and `clicks_summary` also return `qr_scans`: the people-only clicks that came from a QR scan (`/q/<code>`). `clicks` already includes them.
+- `create_link`: make a short link (`url`, optional `name`, optional UTM tags, optional `campaign`). A connector can create 10 links an hour and 25 a day. The result also has `qr_png_url`, `qr_svg_url` and `scan_url`.
+- `get_qr_code`: the scan URL and QR image URLs for any live short link (`slug`, optional `format`: `svg` or `png`). It is public, like the image, so it does not check the owner. `format: png` also returns the image.
 - `save_campaign`: save or update a named set of tags for this connector (`utm_source`, `utm_medium`, `utm_campaign`, optional `utm_content_pattern`, optional `notes`). At most 50. Nothing is deleted.
 - `list_campaigns` and `get_campaign`: read those saved campaigns.
 
