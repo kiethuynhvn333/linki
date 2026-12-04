@@ -4027,3 +4027,105 @@ test('the FAQ and llms.txt describe QR codes', async () => {
   assert.match(llms, /Every short link has a QR code \(SVG and PNG\) that never expires/);
   assert.doesNotMatch(await (await request('/sitemap.xml')).text(), /\/q\/|\/qr\//);
 });
+
+// ---------- QR follow-ups ----------
+
+test('a turned-off link shows no QR on its page or its result card', async () => {
+  const mine = await createLink({ name: 'qr-hidden' });
+  const before = await (await request('/links/qr-hidden', { cookie: mine.cookie })).text();
+  assert.match(before, /class="qrcard"/);
+  await db.prepare("UPDATE links SET status = 'disabled' WHERE code = ?").bind('qr-hidden').run();
+
+  const detail = await request('/links/qr-hidden', { cookie: mine.cookie });
+  assert.equal(detail.status, 200);
+  const html = await detail.text();
+  assert.equal(html.includes('class="qrcard"'), false);
+  assert.equal(html.includes('/qr/qr-hidden.png'), false);
+  assert.equal(html.includes('/qr/qr-hidden.svg'), false);
+  assert.match(html, /<h1>qr-hidden<\/h1>/); // the rest of the page is still there
+
+  const card = visibleBody(await (await request('/?new=qr-hidden', { cookie: mine.cookie })).text());
+  assert.match(card, /<section class="rc"/);
+  assert.equal(card.includes('qrbox'), false);
+  assert.equal(card.includes('/qr/qr-hidden'), false);
+});
+
+test('a rename from the /vi result card comes back to /vi, and English stays on /', async () => {
+  const made = await post('/create', { url: 'https://example.com/vi-rename', name: 'vi-rename', lang: 'vi' }, {
+    headers: { 'CF-Connecting-IP': freshIp() },
+  });
+  assert.equal(made.headers.get('Location'), '/vi?new=vi-rename');
+  const cookie = `owner=${setCookies(made).owner.value}`;
+  const viCard = await (await request('/vi?new=vi-rename', { cookie })).text();
+  const viForm = viCard.match(/<form class="rn[^"]*" method="post" action="\/links\/vi-rename\/rename"[\s\S]*?<\/form>/)[0];
+  assert.match(viForm, /<input type="hidden" name="lang" value="vi">/);
+
+  // The form post (no script) and the script's JSON post both come back to /vi.
+  const plain = await post('/links/vi-rename/rename', { name: 'vi-renamed', back: 'home', lang: 'vi' }, { cookie });
+  assert.equal(plain.status, 303);
+  assert.equal(plain.headers.get('Location'), '/vi?new=vi-renamed');
+  const json = await post('/links/vi-renamed/rename', { name: 'vi-renamed-2', back: 'home', lang: 'vi' }, {
+    cookie,
+    headers: { Accept: 'application/json' },
+  });
+  assert.equal(json.status, 200);
+  assert.deepEqual(await json.json(), { ok: true, code: 'vi-renamed-2', location: '/vi?new=vi-renamed-2' });
+  assert.match(await (await request('/vi?new=vi-renamed-2', { cookie })).text(), /Link ngắn của bạn đã sẵn sàng/);
+  // From the detail page the language does not matter.
+  const detail = await post('/links/vi-renamed-2/rename', { name: 'vi-renamed-3', back: 'detail', lang: 'vi' }, { cookie });
+  assert.equal(detail.headers.get('Location'), '/links/vi-renamed-3');
+
+  // English: no lang field on the card, and the rename lands on /.
+  const en = await createLink({ name: 'en-rename' });
+  const enCard = await (await request(en.location, { cookie: en.cookie })).text();
+  assert.doesNotMatch(enCard, /name="lang"/);
+  const enRenamed = await post('/links/en-rename/rename', { name: 'en-renamed', back: 'home' }, { cookie: en.cookie });
+  assert.equal(enRenamed.headers.get('Location'), '/?new=en-renamed');
+});
+
+test('the recent links list is Vietnamese on /vi and English on /', async () => {
+  const mine = await createLink({ name: 'list-today' });
+  await createLink({ name: 'list-older', cookie: mine.cookie });
+  // 4 Nov 2026, 12:00 UTC, so the date is the same in every time zone the test runs in.
+  await db.prepare('UPDATE links SET created_at = ? WHERE code = ?').bind(1793793600, 'list-older').run();
+  await click('list-today', { ip: freshIp() });
+  await waitForClicks('list-today', 1);
+
+  const vi = visibleBody(await (await request('/vi', { cookie: mine.cookie })).text());
+  const viList = vi.slice(vi.indexOf('<h2>Link gần đây</h2>'), vi.indexOf('</aside>') + 8);
+  assert.ok(viList.length > 100, 'the /vi page has a recent list');
+  assert.match(viList, /<a href="\/links">Xem tất cả<\/a>/);
+  assert.match(viList, /<ul class="links" data-deleted="Đã xóa" data-delete-error="Không xóa được link này\.">/);
+  assert.match(viList, /<span class="date">Hôm nay<\/span>/);
+  assert.match(viList, /<span class="date">4 thg 11<\/span>/);
+  assert.match(viList, /<span class="num">1<\/span><span class="cc">lượt click<\/span>/);
+  assert.match(viList, /<span class="num">0<\/span><span class="cc">lượt click<\/span>/);
+  assert.match(viList, /data-copied="Đã sao chép" aria-label="Sao chép https:\/\/linki\.test\/list-today">Sao chép<\/button>/);
+  assert.match(viList, /aria-label="Xóa https:\/\/linki\.test\/list-today">Xóa<\/button>/);
+  assert.match(viList, /data-confirm="Xóa link này\? Link ngắn sẽ ngừng hoạt động và lịch sử click sẽ bị xóa\. Không thể hoàn tác\."/);
+  assert.match(viList, /<aside class="mcpf" aria-label="Kết nối trợ lý AI">/);
+  assert.match(viList, /<strong>Dùng link của bạn từ trợ lý AI\.<\/strong>/);
+  assert.match(viList, />(Sao chép link MCP|Lấy link MCP)<\/(button|a)>/);
+  assert.match(viList, />Cách kết nối<\/a>/);
+  for (const english of ['Today', '4 Nov', 'click', '>Copy<', '>Delete<', 'Copy MCP link', 'Get MCP link', 'Use your links', 'How to connect', 'Delete this link?']) {
+    assert.equal(viList.replace(/lượt click|lịch sử click/g, '').includes(english), false, english);
+  }
+
+  const en = visibleBody(await (await request('/', { cookie: mine.cookie })).text());
+  const enList = en.slice(en.indexOf('<h2>Recent links</h2>'), en.indexOf('</aside>') + 8);
+  assert.match(enList, /<ul class="links">/);
+  assert.match(enList, /<span class="date">Today<\/span>/);
+  assert.match(enList, /<span class="date">4 Nov<\/span>/);
+  assert.match(enList, /<span class="cc">click<\/span>/);
+  assert.match(enList, /<span class="cc">clicks<\/span>/);
+  assert.match(enList, /aria-label="Copy https:\/\/linki\.test\/list-today">Copy<\/button>/);
+  assert.match(enList, /aria-label="Delete https:\/\/linki\.test\/list-today">Delete<\/button>/);
+  assert.match(enList, /<strong>Use your links from your AI agent\.<\/strong>/);
+  for (const vietnamese of ['Hôm nay', 'thg', 'lượt click', 'Sao chép', 'Xóa', 'data-copied', 'data-deleted', 'trợ lý AI']) {
+    assert.equal(enList.includes(vietnamese), false, vietnamese);
+  }
+  // Your links stays English too.
+  const links = await (await request('/links', { cookie: mine.cookie })).text();
+  assert.match(links, /<ul class="links">/);
+  assert.doesNotMatch(visibleBody(links), /Hôm nay|Sao chép|lượt click/);
+});

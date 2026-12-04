@@ -798,7 +798,8 @@ async function renameLink(request, env, code) {
       return fail(409, `“${name}” is already taken. Try another name.`);
     }
   }
-  const location = form.get('back') === 'detail' ? `/links/${name}` : `/?new=${name}`;
+  const home = String(form.get('lang') || '') === 'vi' ? '/vi' : '/';
+  const location = form.get('back') === 'detail' ? `/links/${name}` : `${home}?new=${name}`;
   if (json) return jsonResponse({ ok: true, code: name, location }, 200);
   return new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store' } });
 }
@@ -994,11 +995,11 @@ async function homePage(request, env, url, state = {}, vi = false) {
       created = `
       <section class="rc" aria-live="polite">
         <p class="cap">${vi ? 'Link ngắn của bạn đã sẵn sàng' : 'Your short link is ready'}</p>
-        ${renameForm(link, url, 'home')}
+        ${renameForm(link, url, 'home', vi)}
         <p class="go">${vi ? 'Dẫn tới' : 'Goes to'} ${esc(truncate(link.destination, 70))}</p>
         ${note}
         <button type="button" class="cl" data-copy="${esc(shortUrl)}">${vi ? 'Sao chép link' : 'Copy link'}</button>
-        ${qrBox(link.code, url, vi)}
+        ${linkIsServable(link) ? qrBox(link.code, url, vi) : ''}
       </section>`;
     }
   }
@@ -1071,8 +1072,8 @@ async function homePage(request, env, url, state = {}, vi = false) {
       links.length
         ? `<section>
             <div class="sectionhead"><h2>${recent}</h2><a href="/links">${seeAll}</a></div>
-            ${linkList(links, url.origin, offset)}
-            ${mcpLine(mcp, url)}
+            ${linkList(links, url.origin, offset, vi)}
+            ${mcpLine(mcp, url, vi)}
           </section>`
         : ''
     }
@@ -1164,14 +1165,15 @@ async function linksPage(request, env, url) {
 }
 
 // One quiet line under the home page's Recent links: copy the MCP link there.
-function mcpLine(mcp, url) {
+function mcpLine(mcp, url, vi = false) {
+  const t = vi ? LIST_VI : LIST_EN;
   const spark = `<svg class="sp" viewBox="0 0 20 20" aria-hidden="true">${AGENT_ICON}</svg>`;
   const action = mcp.token
-    ? `<button type="button" class="secondary" data-copy="${esc(`${url.origin}/mcp/${mcp.token}`)}">${spark}Copy MCP link</button>`
-    : `<a class="button secondary" href="/links">${spark}Get MCP link</a>`;
-  return `<aside class="mcpf" aria-label="Connect your AI agent">
+    ? `<button type="button" class="secondary" data-copy="${esc(`${url.origin}/mcp/${mcp.token}`)}"${t.copiedAttr}>${spark}${t.copyMcp}</button>`
+    : `<a class="button secondary" href="/links">${spark}${t.getMcp}</a>`;
+  return `<aside class="mcpf" aria-label="${t.mcpLabel}">
               <span class="ic" aria-hidden="true"><svg viewBox="0 0 20 20">${AGENT_ICON}</svg></span>
-              <p><strong>Use your links from your AI agent.</strong> ${noOrphan('Paste your MCP link into Claude or Cursor, or connect this site in Claude and ChatGPT.')} <a href="/docs/mcp">How to connect</a></p>
+              <p><strong>${t.mcpTitle}</strong> ${noOrphan(t.mcpText)} <a href="/docs/mcp">${t.mcpHow}</a></p>
               ${action}
             </aside>`;
 }
@@ -1179,13 +1181,14 @@ function mcpLine(mcp, url) {
 // The short link with a name that can be edited in place. The name gets the
 // room: a long host is cut from its start ("…workers.dev/") before the name is.
 // Clicking anywhere in the box, or the pen, starts editing (see the page script).
-function renameForm(link, url, back) {
+// vi sends lang=vi, so a rename from the /vi result card comes back to /vi.
+function renameForm(link, url, back, vi = false) {
   const confirm = link.click_count
     ? ' data-confirm="Change the name? The old address keeps working and forwards to the new one."'
     : '';
   const size = link.code.length > 14 ? ' long' : '';
   return `<form class="rn${size}" method="post" action="/links/${link.code}/rename" data-rename${confirm}>
-          <input type="hidden" name="back" value="${back}">
+          <input type="hidden" name="back" value="${back}">${vi ? '\n          <input type="hidden" name="lang" value="vi">' : ''}
           <span class="pre" aria-hidden="true"><bdi>${esc(url.host)}/</bdi></span>
           <input name="name" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60"
             value="${link.code}" data-was="${link.code}" aria-label="Name of your short link, after ${esc(url.host)}/"
@@ -1330,14 +1333,14 @@ async function detailPage(request, env, url, code) {
       <div class="axis"><span>${formatDay(days[0].day)}</span><span>Today · ${days[days.length - 1].clicks}</span></div>
     </section>
     <p class="note">${noOrphan(`${offset ? `Days follow your time zone (${utcLabel(offset)}).` : 'Days are in UTC.'} Unique clicks count each visitor once per day. Link previews, known bots, data-center networks and Linki's own checks are not included.`)}</p>
-    <section class="qrcard">
+    ${linkIsServable(link) ? `<section class="qrcard">
       <div class="qrprev">${qrInline(url.origin, link.code, `QR code for ${url.host}/${link.code}`)}</div>
       <div>
         <h2>QR code</h2>
         <p>Each scan is counted. This QR code never expires.</p>
         ${qrActions(link.code, 'Download')}
       </div>
-    </section>
+    </section>` : ''}
     <div class="rnz">
       <p>${link.click_count > RENAME_MAX_CLICKS ? esc(noOrphan(RENAME_LOCKED)) : noOrphan('Change the name. The old address keeps working and forwards to the new one.')}</p>
       ${link.click_count > RENAME_MAX_CLICKS ? '' : `<div class="rnw">${renameForm(link, url, 'detail')}</div>`}
@@ -1365,10 +1368,56 @@ async function listLinks(env, ownerId, limit) {
   return results.map((row) => ({ ...row, click_count: Number(row.click_count) }));
 }
 
-function linkList(links, origin, offset = 0) {
+// Words in the link list and the MCP line under it. /vi uses LIST_VI; every
+// other page uses LIST_EN, and its HTML is the same as before. The data-*
+// attributes carry the words the page script shows after a click.
+const DELETE_CONFIRM_EN =
+  'Delete this link? The short link will stop working and its click history will be removed. This cannot be undone.';
+const LIST_EN = {
+  today: 'Today',
+  day: formatDay,
+  clicks: (n) => (n === 1 ? 'click' : 'clicks'),
+  copy: 'Copy',
+  copyLabel: 'Copy',
+  del: 'Delete',
+  delLabel: 'Delete',
+  confirm: DELETE_CONFIRM_EN,
+  listAttrs: '',
+  copiedAttr: '',
+  copyMcp: 'Copy MCP link',
+  getMcp: 'Get MCP link',
+  mcpLabel: 'Connect your AI agent',
+  mcpTitle: 'Use your links from your AI agent.',
+  mcpText: 'Paste your MCP link into Claude or Cursor, or connect this site in Claude and ChatGPT.',
+  mcpHow: 'How to connect',
+};
+const LIST_VI = {
+  today: 'Hôm nay',
+  day: (dayNumber) => {
+    const d = new Date(dayNumber * 86400000);
+    return `${d.getUTCDate()} thg ${d.getUTCMonth() + 1}`;
+  },
+  clicks: () => 'lượt click',
+  copy: 'Sao chép',
+  copyLabel: 'Sao chép',
+  del: 'Xóa',
+  delLabel: 'Xóa',
+  confirm: 'Xóa link này? Link ngắn sẽ ngừng hoạt động và lịch sử click sẽ bị xóa. Không thể hoàn tác.',
+  listAttrs: ' data-deleted="Đã xóa" data-delete-error="Không xóa được link này."',
+  copiedAttr: ' data-copied="Đã sao chép"',
+  copyMcp: 'Sao chép link MCP',
+  getMcp: 'Lấy link MCP',
+  mcpLabel: 'Kết nối trợ lý AI',
+  mcpTitle: 'Dùng link của bạn từ trợ lý AI.',
+  mcpText: 'Dán link MCP vào Claude hoặc Cursor, hoặc kết nối trang này trong Claude và ChatGPT.',
+  mcpHow: 'Cách kết nối',
+};
+
+function linkList(links, origin, offset = 0, vi = false) {
+  const t = vi ? LIST_VI : LIST_EN;
   const host = origin.replace(/^https?:\/\//, '');
   const todayNum = localDay(Math.floor(Date.now() / 1000), offset);
-  return `<ul class="links">${links
+  return `<ul class="links"${t.listAttrs}>${links
     .map((l, i) => {
       const shortUrl = `${origin}/${l.code}`;
       const name = l.label || l.destination.replace(/^https?:\/\/(www\.)?/i, '');
@@ -1381,12 +1430,12 @@ function linkList(links, origin, offset = 0) {
           <span class="rowtext"><span class="title">${esc(l.label || truncate(l.destination, 50))}</span>
           <span class="chip"><span class="host">${esc(host)}</span>/${l.code}</span></span>
         </a>
-        <span class="date">${dayNum === todayNum ? 'Today' : formatDay(dayNum)}</span>
-        <span class="count"><span class="num">${l.click_count.toLocaleString('en-US')}</span><span class="cc">${l.click_count === 1 ? 'click' : 'clicks'}</span></span>
+        <span class="date">${dayNum === todayNum ? t.today : t.day(dayNum)}</span>
+        <span class="count"><span class="num">${l.click_count.toLocaleString('en-US')}</span><span class="cc">${t.clicks(l.click_count)}</span></span>
         <span class="rowbtns">
-          <button type="button" class="secondary" data-copy="${esc(shortUrl)}" aria-label="Copy ${esc(shortUrl)}">Copy</button>
-          <form method="post" action="/links/${l.code}/delete" data-row-delete data-confirm="Delete this link? The short link will stop working and its click history will be removed. This cannot be undone.">
-            <button class="secondary del" type="submit" aria-label="Delete ${esc(shortUrl)}">Delete</button>
+          <button type="button" class="secondary" data-copy="${esc(shortUrl)}"${t.copiedAttr} aria-label="${t.copyLabel} ${esc(shortUrl)}">${t.copy}</button>
+          <form method="post" action="/links/${l.code}/delete" data-row-delete data-confirm="${t.confirm}">
+            <button class="secondary del" type="submit" aria-label="${t.delLabel} ${esc(shortUrl)}">${t.del}</button>
           </form>
         </span>
       </li>`;
@@ -4881,7 +4930,7 @@ document.addEventListener('click', async function (e) {
   }
   if (!btn._label) btn._label = btn.innerHTML; // some buttons have an icon
   clearTimeout(btn._copiedTimer);
-  btn.textContent = 'Copied';
+  btn.textContent = btn.getAttribute('data-copied') || 'Copied';
   btn.classList.add('copied');
   btn._copiedTimer = setTimeout(function () {
     btn.innerHTML = btn._label;
@@ -4964,7 +5013,8 @@ document.addEventListener('submit', function (e) {
       if (res.ok) return;
       return res.json().catch(function () { return {}; }).then(function (data) {
         var fallback = res.status === 403 ? 'This delete was blocked.' : 'Could not delete this link.';
-        throw new Error((data && data.error) || fallback);
+        var words = row && row.closest('[data-delete-error]');
+        throw new Error(words ? words.getAttribute('data-delete-error') : (data && data.error) || fallback);
       });
     })
     .then(function () {
@@ -4976,7 +5026,7 @@ document.addEventListener('submit', function (e) {
         note.setAttribute('role', 'status');
         list.parentNode.insertBefore(note, list);
       }
-      note.textContent = 'Deleted';
+      note.textContent = list.getAttribute('data-deleted') || 'Deleted';
       row.remove();
       if (!list.children.length) list.remove();
     })
@@ -4991,7 +5041,10 @@ document.addEventListener('submit', function (e) {
         row.appendChild(errEl);
       }
       var message = err && err.message ? err.message : '';
-      if (!message || message === 'Failed to fetch') message = 'Could not delete this link.';
+      if (!message || message === 'Failed to fetch') {
+        var words = row.closest('[data-delete-error]');
+        message = words ? words.getAttribute('data-delete-error') : 'Could not delete this link.';
+      }
       errEl.textContent = message;
     });
 });
