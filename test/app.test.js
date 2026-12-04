@@ -7,11 +7,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Miniflare, createFetchMock } from 'miniflare';
+import { renderQrSvg, renderQrPng } from '../src/qr.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ORIGIN = 'https://linki.test';
-// Same rule as wrangler.toml: PNG imports are binary Data modules.
+// Same rule as wrangler.toml: PNG imports are binary Data modules. Wrangler
+// treats every .js file as an ES module (src/qr.js); Miniflare needs to be told.
 const MODULE_RULES = [
+  { type: 'ESModule', include: ['**/*.js'] },
   { type: 'Data', include: ['**/*.png'], fallthrough: true },
   { type: 'Text', include: ['**/*.svg'], fallthrough: true },
 ];
@@ -857,7 +860,7 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   assert.doesNotMatch(faqHtml, /name="robots"/);
   assert.equal(faqHtml.split('Is there a free Bitly alternative without sign-up?').length - 1, 2);
   const faqPairs = [...faqHtml.matchAll(/<h2>(.*?)<\/h2><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
-  assert.equal(faqPairs.length, 9);
+  assert.equal(faqPairs.length, 13);
   const faqLd = ldBlocks(faqHtml).find((block) => block['@type'] === 'FAQPage');
   assert.deepEqual(
     faqLd.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]),
@@ -909,7 +912,7 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   assert.match(details, /^<details class="faq"><summary>Câu hỏi thường gặp<\/summary>/);
   assert.equal(details.includes('open'), false);
   const viPairs = [...details.matchAll(/<h3>(.*?)<\/h3><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
-  assert.equal(viPairs.length, 9);
+  assert.equal(viPairs.length, 13);
   assert.equal(viHtml.split('Có công cụ thay thế Bitly miễn phí, không cần đăng ký không?').length - 1, 2);
   const viLd = ldBlocks(viHtml).find((block) => block['@type'] === 'FAQPage');
   assert.equal(viLd.inLanguage, 'vi');
@@ -1491,6 +1494,9 @@ test('a short link may point at the home page and keeps the UTM query', async ()
     slug: 'mcp-home-utm',
     short_url: `${ORIGIN}/mcp-home-utm`,
     destination,
+    qr_png_url: `${ORIGIN}/qr/mcp-home-utm.png`,
+    qr_svg_url: `${ORIGIN}/qr/mcp-home-utm.svg`,
+    scan_url: `${ORIGIN}/q/mcp-home-utm`,
   });
   assert.equal(await goesTo('mcp-home-utm'), destination);
   const refused = await toolCall(token, 'create_link', { url: 'https://linki.ing/hello' });
@@ -1930,7 +1936,7 @@ test('the connector reports clicks, only for its own links, and reset replaces i
   assert.equal((await rpc('a'.repeat(43), 'tools/list')).status, 401);
   assert.deepEqual(
     (await rpc(token, 'tools/list')).json.result.tools.map((t) => t.name),
-    ['list_links', 'link_report', 'clicks_summary', 'create_link', 'save_campaign', 'list_campaigns', 'get_campaign']
+    ['list_links', 'link_report', 'clicks_summary', 'create_link', 'get_qr_code', 'save_campaign', 'list_campaigns', 'get_campaign']
   );
 
   const list = JSON.parse((await rpc(token, 'tools/call', { name: 'list_links' })).json.result.content[0].text);
@@ -1965,6 +1971,9 @@ test('an agent can create links through the connector, with its own smaller limi
     slug: 'agent-made',
     short_url: `${ORIGIN}/agent-made`,
     destination: 'https://example.com/from-agent',
+    qr_png_url: `${ORIGIN}/qr/agent-made.png`,
+    qr_svg_url: `${ORIGIN}/qr/agent-made.svg`,
+    scan_url: `${ORIGIN}/q/agent-made`,
   });
   assert.equal((await request('/agent-made')).headers.get('Location'), 'https://example.com/from-agent');
   const list = JSON.parse((await toolCall(token, 'list_links', {})).content[0].text);
@@ -2042,7 +2051,7 @@ test('initialize tells every client to ask once, and elicitation uses the same w
 
   // Advertising elicitation does not change the tool. A plain call still creates.
   const made = toolJson(await toolCall(token, 'create_link', { url: 'https://example.com/ask-plain', name: 'ask-plain' }));
-  assert.deepEqual(Object.keys(made), ['slug', 'short_url', 'destination']);
+  assert.deepEqual(Object.keys(made), ['slug', 'short_url', 'destination', 'qr_png_url', 'qr_svg_url', 'scan_url']);
   assert.equal(made.destination, 'https://example.com/ask-plain');
 
   const tools = (await rpc(token, 'tools/list')).json.result.tools;
@@ -2404,12 +2413,15 @@ test('saved campaigns are per connector, capped, validated, and never required f
     slug: 'still-plain',
     short_url: `${ORIGIN}/still-plain`,
     destination: 'https://example.com/still-plain',
+    qr_png_url: `${ORIGIN}/qr/still-plain.png`,
+    qr_svg_url: `${ORIGIN}/qr/still-plain.svg`,
+    scan_url: `${ORIGIN}/q/still-plain`,
   });
   await click('still-plain', { ip: '198.51.100.40' });
   await waitForClicks('still-plain', 1);
   const list = toolJson(await toolCall(mine.token, 'list_links', {}));
   const rowLink = list.links.find((link) => link.slug === 'still-plain');
-  assert.deepEqual(Object.keys(rowLink), ['slug', 'short_url', 'destination', 'label', 'created', 'clicks', 'unique_visitors']);
+  assert.deepEqual(Object.keys(rowLink), ['slug', 'short_url', 'destination', 'label', 'created', 'clicks', 'qr_scans', 'unique_visitors']);
   assert.equal(rowLink.clicks, 1);
   assert.equal(rowLink.unique_visitors, 1);
   assert.equal(list.links.some((link) => link.slug === 'from-campaign'), true);
@@ -2417,12 +2429,12 @@ test('saved campaigns are per connector, capped, validated, and never required f
   assert.equal(report.clicks, 1);
   assert.equal(report.daily.length, 7);
   assert.deepEqual(Object.keys(report), [
-    'slug', 'short_url', 'destination', 'label', 'days', 'from', 'to', 'clicks', 'unique_visitors', 'daily', 'excluded', 'note',
+    'slug', 'short_url', 'destination', 'label', 'days', 'from', 'to', 'clicks', 'qr_scans', 'unique_visitors', 'daily', 'excluded', 'note',
   ]);
   assert.deepEqual(report.excluded, { bot: 0, datacenter: 0, internal: 0 });
   const summary = toolJson(await toolCall(mine.token, 'clicks_summary', { days: 7 }));
   assert.ok(summary.clicks >= 1);
-  assert.deepEqual(Object.keys(summary.links[0]), ['slug', 'short_url', 'destination', 'label', 'clicks', 'unique_visitors']);
+  assert.deepEqual(Object.keys(summary.links[0]), ['slug', 'short_url', 'destination', 'label', 'clicks', 'qr_scans', 'unique_visitors']);
   const hidden = toolJson(await toolCall(theirs.token, 'list_links', {}));
   assert.equal(hidden.links.some((link) => link.slug === 'still-plain'), false);
   const yours = await (await request('/links', { cookie: `${mine.cookie}; mcp=${mine.token}` })).text();
@@ -3184,7 +3196,7 @@ test('a browser can approve an app, then the bearer token uses the same tools', 
   const tools = (await bearer('tools/list')).json.result.tools;
   assert.deepEqual(
     tools.map((tool) => tool.name),
-    ['list_links', 'link_report', 'clicks_summary', 'create_link', 'save_campaign', 'list_campaigns', 'get_campaign']
+    ['list_links', 'link_report', 'clicks_summary', 'create_link', 'get_qr_code', 'save_campaign', 'list_campaigns', 'get_campaign']
   );
   for (const tool of tools) {
     assert.equal(typeof tool.title, 'string', tool.name);
@@ -3642,4 +3654,376 @@ test('the oauth migration only adds tables and matches schema.sql', async () => 
   await worker.scheduled({ cron: '17 3 * * *' });
   await waitFor(async () => (await count('SELECT COUNT(*) AS n FROM oauth_codes WHERE code_hash = ?', 'expired-code')) === 0, 'expired code pruned');
   assert.equal(await count('SELECT COUNT(*) AS n FROM oauth_tokens WHERE token_hash = ?', 'expired-token'), 0);
+});
+
+// ---------- QR codes ----------
+
+function scan(code, { ua = BROWSER_UA, ip = freshIp(), method = 'GET', headers = {}, cf = HOME_CF } = {}) {
+  return request(`/q/${code}`, { method, cf, headers: { 'User-Agent': ua, 'CF-Connecting-IP': ip, ...headers } });
+}
+
+function qrScans(code) {
+  return count(
+    "SELECT COUNT(*) AS n FROM clicks WHERE code = ? AND src = 'qr' AND (traffic = 'human' OR traffic IS NULL)",
+    code
+  );
+}
+
+function pngHeader(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  assert.equal(String.fromCharCode(...bytes.slice(12, 16)), 'IHDR');
+  return { width: view.getUint32(16), height: view.getUint32(20), depth: bytes[24], colour: bytes[25] };
+}
+
+test('a QR scan redirects like the short link, and the images are public', async () => {
+  const { code } = await createLink({ url: 'https://example.com/page', name: 'qr-route' });
+
+  const res = await scan(code);
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('Location'), 'https://example.com/page');
+  assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  await waitForClicks(code, 1);
+
+  // No cookie: the images are as public as the short link.
+  const svg = await request(`/qr/${code}.svg`);
+  assert.equal(svg.status, 200);
+  assert.match(svg.headers.get('Content-Type'), /^image\/svg\+xml/);
+  assert.match(svg.headers.get('Cache-Control'), /max-age=86400/);
+  assert.match(svg.headers.get('Cache-Control'), /public/);
+  assert.equal(svg.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(svg.headers.get('Content-Disposition'), null);
+  const svgBody = await svg.text();
+  assert.match(svgBody, /^<svg\b/);
+  assert.match(svgBody, /#111111/);
+  assert.doesNotMatch(svgBody, /logo|watermark/i);
+  assert.equal(svgBody, renderQrSvg(`${ORIGIN}/q/${code}`));
+
+  const png = await request(`/qr/${code}.png`);
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get('Content-Type'), 'image/png');
+  const pngBytes = new Uint8Array(await png.arrayBuffer());
+  assert.deepEqual([...pngBytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  const size = pngHeader(pngBytes);
+  assert.equal(size.width, size.height);
+  assert.ok(size.width >= 1024);
+  assert.equal(size.depth, 1);
+  assert.equal(size.colour, 0);
+  assert.deepEqual(pngBytes, await renderQrPng(`${ORIGIN}/q/${code}`));
+
+  const dl = await request(`/qr/${code}.png?dl=1`);
+  assert.equal(dl.headers.get('Content-Disposition'), `attachment; filename="linki-${code}.png"`);
+  const dlSvg = await request(`/qr/${code}.svg?dl=1&c=red&logo=x`);
+  assert.equal(dlSvg.status, 200);
+  assert.equal(dlSvg.headers.get('Content-Disposition'), `attachment; filename="linki-${code}.svg"`);
+  assert.equal(await dlSvg.text(), svgBody); // unknown keys change nothing
+
+  // Images are never counted.
+  assert.equal((await linkRow(code)).click_count, 1);
+
+  assert.equal((await request('/qr/doesnotexist.png')).status, 404);
+  assert.equal((await request('/qr/doesnotexist.svg')).status, 404);
+  assert.equal((await request(`/qr/${code}.gif`)).status, 404);
+  assert.equal((await request('/q/doesnotexist')).status, 404);
+  assert.equal((await request(`/q/${code}/`)).status, 404);
+
+  // Capitals in the path are the same link.
+  const upper = await request(`/Q/${code.toUpperCase()}`, { headers: { 'User-Agent': 'curl/8.4.0' } });
+  assert.equal(upper.status, 302);
+  assert.equal(upper.headers.get('Location'), 'https://example.com/page');
+  assert.equal((await request(`/QR/${code.toUpperCase()}.PNG`)).status, 200);
+  // HEAD gets the same status and is not counted.
+  assert.equal((await scan(code, { method: 'HEAD' })).status, 302);
+  assert.equal((await request(`/qr/${code}.svg`, { method: 'HEAD' })).status, 200);
+});
+
+test('a QR scan counts as a click with src qr, and a plain click does not', async () => {
+  const { code } = await createLink({ name: 'qr-count' });
+  await scan(code);
+  await waitForClicks(code, 1);
+  let rows = (await db.prepare('SELECT src, traffic FROM clicks WHERE code = ?').bind(code).all()).results;
+  assert.deepEqual(rows, [{ src: 'qr', traffic: 'human' }]);
+  assert.equal(await qrScans(code), 1);
+
+  await click(code, { ip: freshIp(), cf: HOME_CF });
+  await waitForClicks(code, 2);
+  rows = (await db.prepare('SELECT src, traffic FROM clicks WHERE code = ? ORDER BY id').bind(code).all()).results;
+  assert.deepEqual(rows, [{ src: 'qr', traffic: 'human' }, { src: null, traffic: 'human' }]);
+  assert.equal(await qrScans(code), 1);
+  assert.equal((await linkRow(code)).click_count, 2);
+});
+
+test('bots, link previews, HEAD requests and prefetches on /q/ are not counted', async () => {
+  const { code } = await createLink({ name: 'qr-bots' });
+  const automated = [
+    'curl/8.4.0',
+    'ZaloBot/1.0',
+    'facebookexternalhit/1.1',
+    'WhatsApp/2.23.20.0',
+    'TelegramBot (like TwitterBot)',
+    'Iframely/1.3.1 (+https://iframely.com/docs/about)',
+    'Mozilla/5.0 (compatible; Google-InspectionTool/1.0)',
+    '',
+  ];
+  for (const ua of automated) assert.equal((await scan(code, { ua })).status, 302, ua);
+  await scan(code, { method: 'HEAD' });
+  await scan(code, { headers: { 'Sec-Purpose': 'prefetch;prerender' } });
+  await scan(code, { headers: { Purpose: 'preview' } });
+  await scan(code); // one real scan, so we know the writes have landed
+  await waitForClicks(code, 1);
+  assert.deepEqual(await linkRow(code), { click_count: 1, unique_count: 1 });
+  assert.equal(await qrScans(code), 1);
+});
+
+test('a QR scan from a data center is stored with its label and left out of qr_scans', async () => {
+  const { code } = await createLink({ name: 'qr-datacenter' });
+  await scan(code, { cf: { asn: 16509, asOrganization: 'Amazon.com, Inc.' } });
+  await waitForClicks(code, 1);
+  const row = await db.prepare('SELECT src, traffic FROM clicks WHERE code = ?').bind(code).first();
+  assert.deepEqual(row, { src: 'qr', traffic: 'datacenter' });
+  assert.equal(await qrScans(code), 0);
+});
+
+test('a turned-off link has no QR redirect and no QR image', async () => {
+  const { code } = await createLink({ name: 'qr-off' });
+  assert.equal((await request(`/qr/${code}.png`)).status, 200);
+  await db.prepare("UPDATE links SET status = 'disabled' WHERE code = ?").bind(code).run();
+  const res = await scan(code);
+  assert.equal(res.status, 410);
+  assert.match(await res.text(), /Link unavailable/);
+  assert.equal((await request(`/qr/${code}.png`)).status, 404);
+  assert.equal((await request(`/qr/${code}.svg`)).status, 404);
+  assert.equal((await click(code)).status, 410);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM clicks WHERE code = ?', code), 0);
+});
+
+test('after a rename the old QR code keeps working and counts on the new name', async () => {
+  const mine = await createLink({ url: 'https://example.com/renamed-qr', name: 'qr-old-name' });
+  const renamed = await post(`/links/${mine.code}/rename`, { name: 'qr-new-name', back: 'detail' }, { cookie: mine.cookie });
+  assert.equal(renamed.status, 303);
+
+  const res = await scan('qr-old-name');
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('Location'), 'https://example.com/renamed-qr');
+  await waitForClicks('qr-new-name', 1);
+  assert.equal(await qrScans('qr-new-name'), 1);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM clicks WHERE code = ?', 'qr-old-name'), 0);
+
+  // The image for the old name still encodes the old name, which still redirects.
+  const old = await request('/qr/qr-old-name.png');
+  assert.equal(old.status, 200);
+  assert.deepEqual(new Uint8Array(await old.arrayBuffer()), await renderQrPng(`${ORIGIN}/q/qr-old-name`));
+  assert.equal(await (await request('/qr/qr-new-name.svg')).text(), renderQrSvg(`${ORIGIN}/q/qr-new-name`));
+
+  // The detail page shows the new name's QR code and the scan.
+  const page = await (await request('/links/qr-new-name', { cookie: mine.cookie })).text();
+  assert.ok(page.includes('href="/qr/qr-new-name.png?dl=1"'));
+  assert.match(page, /From QR scans<\/span><span class="num">1</);
+});
+
+test('the home page shows no QR until a link has just been created', async () => {
+  const plain = await request('/');
+  const plainHtml = await plain.text();
+  // The page CSS names .qrbox for every page, so look at the body only.
+  const plainBody = visibleBody(plainHtml);
+  for (const text of ['qrbox', 'QR code', 'Mã QR', '/qr/', '/q/']) assert.equal(plainBody.includes(text), false, text);
+
+  const mine = await createLink({ url: 'https://example.com/qr-card', name: 'qr-card' });
+  const res = await request(mine.location, { cookie: mine.cookie });
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.equal((html.match(/<details class="qrbox">/g) || []).length, 1);
+  assert.doesNotMatch(html, /<details class="qrbox"[^>]*\bopen\b/);
+  assert.equal((html.match(/<summary>QR code<\/summary>/g) || []).length, 1);
+  assert.equal((html.match(/href="\/qr\/qr-card\.png\?dl=1" download="linki-qr-card\.png">Download<\/a>/g) || []).length, 1);
+  assert.equal((html.match(/href="\/qr\/qr-card\.svg\?dl=1">SVG<\/a>/g) || []).length, 1);
+  assert.match(html, /Each scan is counted\. This QR code never expires\./);
+  assert.match(html, /<svg role="img" aria-label="QR code for linki\.test\/qr-card" focusable="false" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 37 37">/);
+  // The QR block follows the Copy button inside the result card.
+  const card = html.slice(html.indexOf('<section class="rc"'), html.indexOf('</section>', html.indexOf('<section class="rc"')));
+  assert.ok(card.indexOf('class="cl"') < card.indexOf('class="qrbox"'));
+  // The decorative preview card never gets one.
+  assert.doesNotMatch(plainHtml, /class="rc pv"[\s\S]*?qrbox/);
+
+  // Same policy and no extra scripts.
+  const policy = (r) => r.headers.get('Content-Security-Policy').replace(/'nonce-[^']+'/, "'nonce'");
+  assert.equal(policy(res), policy(plain));
+  const csp = res.headers.get('Content-Security-Policy');
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /img-src 'self' data:/);
+  const nonce = csp.match(/'nonce-([A-Za-z0-9_-]+)'/)[1];
+  for (const tag of html.match(/<script[^>]*>/g)) assert.ok(tag.includes(`nonce="${nonce}"`), tag);
+  const created = await createLink({ cookie: mine.cookie });
+  const before = (await (await request(`/?new=${created.code}`, { cookie: mine.cookie })).text()).match(/<script/g).length;
+  assert.equal(html.match(/<script/g).length, before);
+});
+
+test('the detail page has a QR section, and a fourth stat once a scan is counted', async () => {
+  const mine = await createLink({ name: 'qr-detail' });
+  const first = await (await request('/links/qr-detail', { cookie: mine.cookie })).text();
+  assert.match(first, /<section class="qrcard">/);
+  assert.match(first, /<h2>QR code<\/h2>/);
+  assert.match(first, /Each scan is counted\. This QR code never expires\./);
+  assert.ok(first.includes('href="/qr/qr-detail.png?dl=1" download="linki-qr-detail.png">Download</a>'));
+  assert.ok(first.includes('href="/qr/qr-detail.svg?dl=1">SVG</a>'));
+  assert.match(first, /aria-label="QR code for linki\.test\/qr-detail"/);
+  assert.doesNotMatch(first, /From QR scans/);
+  assert.doesNotMatch(visibleBody(first), /with-qr/);
+  assert.equal((first.match(/class="stat t/g) || []).length, 3);
+  // The QR section sits between the chart note and the rename box.
+  assert.ok(first.indexOf('<p class="note">') < first.indexOf('class="qrcard"'));
+  assert.ok(first.indexOf('class="qrcard"') < first.indexOf('<div class="rnz">'));
+
+  await scan('qr-detail');
+  await waitForClicks('qr-detail', 1);
+  const after = await (await request('/links/qr-detail', { cookie: mine.cookie })).text();
+  assert.match(after, /<div class="stats with-qr">/);
+  assert.match(after, /<div class="stat t4"><span class="label">From QR scans<\/span><span class="num">1<\/span><\/div>/);
+  assert.equal((after.match(/class="stat t/g) || []).length, 4);
+});
+
+test('a link made on /vi comes back to /vi with a Vietnamese result card', async () => {
+  const viHome = await (await request('/vi')).text();
+  assert.match(viHome, /<input type="hidden" name="lang" value="vi">/);
+  assert.doesNotMatch(await (await request('/')).text(), /name="lang"/);
+
+  const res = await post('/create', { url: 'https://example.com/vi-made', name: 'vi-made', lang: 'vi' }, {
+    headers: { 'CF-Connecting-IP': freshIp() },
+  });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('Location'), '/vi?new=vi-made');
+  const cookie = `owner=${setCookies(res).owner.value}`;
+  const html = await (await request('/vi?new=vi-made', { cookie })).text();
+  assert.match(html, /<html lang="vi">/);
+  assert.match(html, /Link ngắn của bạn đã sẵn sàng/);
+  assert.match(html, /Dẫn tới https:\/\/example\.com\/vi-made/);
+  assert.match(html, />Sao chép link<\/button>/);
+  assert.match(html, /<summary>Mã QR<\/summary>/);
+  assert.match(html, />Tải về<\/a>/);
+  assert.match(html, />SVG<\/a>/);
+  assert.match(html, /Mỗi lượt quét đều được đếm\. Mã QR này không bao giờ hết hạn\./);
+  assert.match(html, /aria-label="Mã QR cho linki\.test\/vi-made"/);
+  assert.doesNotMatch(html, /Your short link is ready|Copy link|>Download</);
+
+  // A taken name keeps the language too.
+  const taken = await post('/create', { url: 'https://example.com/vi-again', name: 'vi-made', lang: 'vi' }, {
+    cookie,
+    headers: { 'CF-Connecting-IP': freshIp() },
+  });
+  const location = taken.headers.get('Location');
+  assert.match(location, /^\/vi\?new=vi-made-[a-z0-9]+&asked=vi-made$/);
+  const takenHtml = (await (await request(location, { cookie })).text()).replace(/\u00a0|&nbsp;/g, ' ');
+  assert.match(takenHtml, /“vi-made” đã được dùng, nên link của bạn có thêm đuôi ngắn\. Bạn có thể đổi tên ở trên\./);
+
+  // A mistake on /vi shows the Vietnamese form again, not the English home page.
+  const bad = await post('/create', { url: 'javascript:alert(1)', name: '', lang: 'vi' }, {
+    headers: { 'CF-Connecting-IP': freshIp() },
+  });
+  assert.equal(bad.status, 400);
+  const badHtml = await bad.text();
+  assert.match(badHtml, /<html lang="vi">/);
+  assert.match(badHtml, /Rút gọn link miễn phí, không cần đăng ký/);
+  assert.match(badHtml, /name="lang" value="vi"/);
+
+  // The English form still lands on /.
+  assert.match((await createLink()).location, /^\/\?new=/);
+});
+
+test('the connector returns QR codes for any live link, and reports qr_scans', async () => {
+  const mine = await createLink({ name: 'qr-agent' });
+  const theirs = await createLink({ name: 'qr-theirs' });
+  const token = setCookies(await request('/links', { cookie: mine.cookie })).mcp.value;
+
+  const tools = (await rpc(token, 'tools/list')).json.result.tools;
+  const tool = tools.find((t) => t.name === 'get_qr_code');
+  assert.ok(tool);
+  assert.equal(tool.annotations.readOnlyHint, true);
+  assert.deepEqual(tool.inputSchema.required, ['slug']);
+  const create = tools.find((t) => t.name === 'create_link');
+  assert.ok(create.outputSchema.properties.qr_png_url && create.outputSchema.properties.qr_svg_url);
+  assert.deepEqual(create.outputSchema.required, ['slug', 'short_url', 'destination']);
+  for (const name of ['link_report', 'clicks_summary']) {
+    assert.ok(tools.find((t) => t.name === name).outputSchema.properties.qr_scans, name);
+  }
+
+  const result = await toolCall(token, 'get_qr_code', { slug: 'QR-Agent' });
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(result.structuredContent, {
+    slug: 'qr-agent',
+    scan_url: `${ORIGIN}/q/qr-agent`,
+    svg_url: `${ORIGIN}/qr/qr-agent.svg`,
+    png_url: `${ORIGIN}/qr/qr-agent.png`,
+  });
+  assert.equal(result.content.length, 1); // svg by default: no image block
+
+  // Public: another connector's link works too.
+  const other = await toolCall(token, 'get_qr_code', { slug: theirs.code, format: 'png' });
+  assert.equal(other.isError, undefined);
+  assert.equal(other.structuredContent.scan_url, `${ORIGIN}/q/qr-theirs`);
+  assert.equal(other.content[1].type, 'image');
+  assert.equal(other.content[1].mimeType, 'image/png');
+  assert.deepEqual(
+    new Uint8Array(Buffer.from(other.content[1].data, 'base64')),
+    await renderQrPng(`${ORIGIN}/q/qr-theirs`)
+  );
+
+  for (const slug of ['doesnotexist', 'a', '', 42]) {
+    const missing = await toolCall(token, 'get_qr_code', { slug });
+    assert.equal(missing.isError, true, String(slug));
+    assert.equal(missing.content[0].text, 'Link not found.');
+  }
+  const badFormat = await toolCall(token, 'get_qr_code', { slug: 'qr-agent', format: 'gif' });
+  assert.equal(badFormat.isError, true);
+  assert.equal(badFormat.content[0].text, 'format must be svg or png.');
+  await db.prepare("UPDATE links SET status = 'disabled' WHERE code = ?").bind(theirs.code).run();
+  assert.equal((await toolCall(token, 'get_qr_code', { slug: theirs.code })).isError, true);
+
+  // A brand-new link reports 0, never null.
+  const fresh = toolJson(await toolCall(token, 'list_links', {})).links.find((l) => l.slug === 'qr-agent');
+  assert.equal(fresh.qr_scans, 0);
+  assert.equal(toolJson(await toolCall(token, 'link_report', { slug: 'qr-agent' })).qr_scans, 0);
+
+  await scan('qr-agent');
+  await waitForClicks('qr-agent', 1);
+  await click('qr-agent', { ip: freshIp(), cf: HOME_CF });
+  await waitForClicks('qr-agent', 2);
+  const listed = toolJson(await toolCall(token, 'list_links', {})).links.find((l) => l.slug === 'qr-agent');
+  assert.equal(listed.clicks, 2);
+  assert.equal(listed.qr_scans, 1);
+  const report = toolJson(await toolCall(token, 'link_report', { slug: 'qr-agent', days: 7 }));
+  assert.equal(report.clicks, 2);
+  assert.equal(report.qr_scans, 1);
+  const summary = toolJson(await toolCall(token, 'clicks_summary', { days: 7 }));
+  assert.equal(typeof summary.qr_scans, 'number');
+  assert.ok(summary.qr_scans >= 1);
+  assert.equal(summary.links.find((l) => l.slug === 'qr-agent').qr_scans, 1);
+  assert.equal(summary.qr_scans, summary.links.reduce((sum, l) => sum + l.qr_scans, 0));
+});
+
+test('the QR migration only adds one nullable column', async () => {
+  const migration = readFileSync(`${ROOT}migrations/0008_qr_src.sql`, 'utf8');
+  const schema = readFileSync(`${ROOT}schema.sql`, 'utf8');
+  assert.match(migration, /ALTER TABLE clicks ADD COLUMN src TEXT;/);
+  assert.doesNotMatch(migration, /\b(DROP|UPDATE|DELETE|CREATE)\b/i);
+  assert.equal((migration.replace(/^--.*$/gm, '').match(/;/g) || []).length, 1);
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS clicks \([^)]*\bsrc\s+TEXT\s*\)/);
+  assert.doesNotMatch(schema, /\bALTER\b/);
+});
+
+test('the FAQ and llms.txt describe QR codes', async () => {
+  const faq = await (await request('/faq')).text();
+  assert.match(faq, /<h2>Does my QR code expire\?<\/h2><p>No\. A Linki QR code is a normal short link/);
+  assert.match(faq, /<h2>Is there a watermark\?<\/h2><p>No\.<\/p>/);
+  assert.match(faq, /VietQR/);
+  assert.match(faq, /Does a Linki QR code work if Linki is offline\?/);
+  assert.match(faq, /Linki doesn&#39;t offer custom domains, and it doesn&#39;t record|Linki doesn't offer custom domains, and it doesn't record/);
+  assert.doesNotMatch(faq, /or QR codes/);
+  const vi = await (await request('/vi')).text();
+  assert.match(vi, /<h3>Mã QR có hết hạn không\?<\/h3>/);
+  assert.doesNotMatch(vi, /tên miền riêng và mã QR/);
+  const llms = await (await request('/llms.txt')).text();
+  assert.match(llms, /- Not offered: custom domains\.\n/);
+  assert.doesNotMatch(llms, /Not offered:[^\n]*QR/);
+  assert.match(llms, /Every short link has a QR code \(SVG and PNG\) that never expires/);
+  assert.doesNotMatch(await (await request('/sitemap.xml')).text(), /\/q\/|\/qr\//);
 });

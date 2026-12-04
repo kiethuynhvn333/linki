@@ -6,6 +6,7 @@ import ogImage from '../assets/og.png';
 import appleTouchIcon from '../assets/apple-touch-icon.png';
 import icon512 from '../assets/icon-512.png';
 import iconSvg from '../assets/icon.svg';
+import { renderQrSvg, renderQrPng } from './qr.js';
 
 const PNG_ASSETS = {
   '/og.png': ogImage,
@@ -37,6 +38,9 @@ const CODE = '[a-z0-9][a-z0-9-]{1,38}[a-z0-9]';
 const CODE_RE = new RegExp(`^${CODE}$`);
 const SHORT_RE = new RegExp(`^/(${CODE})$`);
 const DETAIL_RE = new RegExp(`^/links/(${CODE})$`);
+// QR scans and QR images. q and qr are shorter than a custom name, so no link can take them.
+const QR_SCAN_RE = new RegExp(`^/q/(${CODE})$`);
+const QR_IMAGE_RE = new RegExp(`^/qr/(${CODE})\\.(svg|png)$`);
 const DELETE_RE = new RegExp(`^/links/(${CODE})/delete$`);
 const RENAME_RE = new RegExp(`^/links/(${CODE})/rename$`);
 // A rename rewrites the link's click rows, so a link with more clicks than this keeps its name.
@@ -119,7 +123,9 @@ const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><d
 // /links must not hide /links-news. Training crawlers that are not named
 // (meta-externalagent, CCBot, Iframely-Training) keep the * group. In the
 // preview group, Disallow comes before Allow: / so a reader that stops at the
-// first match still blocks private routes.
+// first match still blocks private routes. QR scans (/q/:code) and QR images
+// (/qr/:code.svg, /qr/:code.png) are public like short links: the * and AI
+// groups end with Disallow: /, and the preview group may read them.
 const ROBOTS_TXT = [
   '# Search engines and everything else',
   'User-agent: *',
@@ -223,7 +229,8 @@ Key facts:
 - Short links never expire.
 - Custom short link names are free and can be renamed later; the old name forwards to the new one.
 - Click stats are free: daily clicks and daily unique visitors per link. Bots and link previews are not counted. Countries and referrers are not stored.
-- Not offered: custom domains, QR codes.
+- Every short link has a QR code (SVG and PNG) that never expires, with no watermark and no sign-up. Scans of /q/<code> are counted separately from ordinary clicks.
+- Not offered: custom domains.
 - Works with Claude, ChatGPT, Cursor and other MCP clients at https://linki.ing/mcp.
 - Open source (MIT): https://github.com/kiethuynhvn333/linki
 - Support: GitHub issues only.
@@ -305,6 +312,12 @@ const worker = {
       // Brand images. These are not short links, so a fetch is never counted as a click.
       if (PNG_ASSETS[path] && method === 'GET') return pngResponse(PNG_ASSETS[path]);
       if (path === '/robots.txt') return new Response(ROBOTS_TXT);
+      // QR scans count as clicks with src 'qr'. QR images are never counted.
+      // Both ignore capitals, like short links.
+      const qrScan = path.toLowerCase().match(QR_SCAN_RE);
+      if (qrScan && method === 'GET') return redirect(request, env, ctx, qrScan[1], 'qr');
+      const qrImage = path.toLowerCase().match(QR_IMAGE_RE);
+      if (qrImage && method === 'GET') return qrImageResponse(request, env, url, qrImage[1], qrImage[2]);
       const detail = path.match(DETAIL_RE);
       if (detail && method === 'GET') return detailPage(request, env, url, detail[1]);
       const del = path.match(DELETE_RE);
@@ -388,30 +401,41 @@ function sameOrigin(request, url) {
 
 // ---------- redirect ----------
 
-async function redirect(request, env, ctx, code) {
-  let link = await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
+// Future unsafe-link check hooks here. A blocked destination must be
+// treated the same as a turned-off link: no /q/ redirect and no QR image.
+function linkIsServable(link) {
+  return Boolean(link) && link.status === 'active';
+}
+
+// The link a public path points at, or null. A renamed name forwards to the
+// link's current code. A deleted name does not.
+async function findPublicLink(env, code) {
+  const link = await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
     .bind(code)
     .first();
-  if (!link) {
-    // A renamed name forwards to the link's current code. A deleted name does not.
-    // This read is the only extra work: a plain visit writes nothing but the click below.
-    const retired = await env.DB.prepare('SELECT link_code FROM retired_names WHERE code = ?')
-      .bind(code)
-      .first();
-    if (retired && retired.link_code) {
-      link = await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
-        .bind(retired.link_code)
-        .first();
-    }
-  }
+  if (link) return link;
+  // This read is the only extra work: a plain visit writes nothing but the click.
+  const retired = await env.DB.prepare('SELECT link_code FROM retired_names WHERE code = ?')
+    .bind(code)
+    .first();
+  if (!retired || !retired.link_code) return null;
+  return await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
+    .bind(retired.link_code)
+    .first();
+}
+
+// src is null for a short link and 'qr' for a QR scan (/q/<code>).
+async function redirect(request, env, ctx, code, src = null) {
+  const link = await findPublicLink(env, code);
   if (!link) {
     return await messagePage(request, env, 404, 'Link not found', 'This short link does not exist.');
   }
-  if (link.status !== 'active') {
+  if (!linkIsServable(link)) {
     return await messagePage(request, env, 410, 'Link unavailable', 'This short link has been turned off.');
   }
   if (shouldCount(request)) {
-    ctx.waitUntil(recordClick(request, env, link.code));
+    // Always the current code, so a scan of a renamed QR code lands on the link.
+    ctx.waitUntil(recordClick(request, env, link.code, src));
   }
   // 302 + no-store so browsers never cache the redirect and every click is counted.
   return new Response(null, {
@@ -474,7 +498,7 @@ function shouldCount(request) {
   return request.method === 'GET' && !isAutomated(request);
 }
 
-async function recordClick(request, env, code) {
+async function recordClick(request, env, code, src = null) {
   if (isAutomated(request)) return;
   const traffic = classifyTraffic(request, env);
   const now = Math.floor(Date.now() / 1000);
@@ -494,9 +518,41 @@ async function recordClick(request, env, code) {
        WHERE code = ?`
     ).bind(code, visitor, code),
     env.DB.prepare(
-      'INSERT INTO clicks (code, ts, visitor_hash, traffic) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM links WHERE code = ?)'
-    ).bind(code, now, visitor, traffic, code),
+      'INSERT INTO clicks (code, ts, visitor_hash, traffic, src) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM links WHERE code = ?)'
+    ).bind(code, now, visitor, traffic, src, code),
   ]);
+}
+
+// ---------- QR images ----------
+
+// Public, like the short link. The image encodes the scan URL for the name in
+// the path, so a QR code printed before a rename keeps working. A missing or
+// turned-off link gets a 404 with no image.
+async function qrImageResponse(request, env, url, code, format) {
+  const link = await findPublicLink(env, code);
+  if (!linkIsServable(link)) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  const text = `${url.origin}/q/${code}`;
+  const headers = new Headers({
+    'Cache-Control': 'public, max-age=86400',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  if (url.searchParams.get('dl') === '1') {
+    headers.set('Content-Disposition', `attachment; filename="linki-${code}.${format}"`);
+  }
+  if (format === 'svg') {
+    headers.set('Content-Type', 'image/svg+xml; charset=utf-8');
+    return new Response(renderQrSvg(text), { headers });
+  }
+  headers.set('Content-Type', 'image/png');
+  return new Response(await renderQrPng(text), { headers });
+}
+
+// Inline QR for a page. role and label make it one image for screen readers.
+function qrInline(origin, code, label) {
+  return renderQrSvg(`${origin}/q/${code}`).replace(
+    '<svg ',
+    `<svg role="img" aria-label="${esc(label)}" focusable="false" `
+  );
 }
 
 // Click ids grow with time, so the oldest rows have the lowest ids. This reads at
@@ -519,11 +575,14 @@ async function createLink(request, env, url) {
   try {
     form = await request.formData();
   } catch {
+    // The body could not be read, so lang=vi is not known either. English is shown.
     return homePage(request, env, url, {
       error: 'That request could not be read. Please try again.',
       status: 400,
     });
   }
+  // Only the /vi form sends lang=vi. The English form sends nothing.
+  const vi = String(form.get('lang') || '') === 'vi';
   const rawUrl = String(form.get('url') || '').trim();
   const rawName = String(form.get('name') || '').trim();
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
@@ -538,11 +597,14 @@ async function createLink(request, env, url) {
     traffic: classifyTraffic(request, env),
   });
   if (made.error) {
-    return homePage(request, env, url, { error: made.error, rawUrl, name: rawName, status: made.status });
+    // page() takes the language, nav and footer from the path, so the /vi form is shown as /vi.
+    const view = vi ? new URL('/vi', url) : url;
+    return homePage(request, env, view, { error: made.error, rawUrl, name: rawName, status: made.status }, vi);
   }
 
   const asked = made.taken ? `&asked=${made.taken}` : '';
-  const headers = new Headers({ Location: `/?new=${made.code}${asked}`, 'Cache-Control': 'no-store' });
+  const home = vi ? '/vi' : '/';
+  const headers = new Headers({ Location: `${home}?new=${made.code}${asked}`, 'Cache-Control': 'no-store' });
   setOwnerCookie(headers, owner, url);
   return new Response(null, { status: 303, headers });
 }
@@ -887,7 +949,11 @@ const FAQ_EN = [
   ['Is there an ad page before the link opens?', 'No. A Linki short link uses a plain 302 redirect straight to the destination, with no ad page or countdown.'],
   ['How does Linki know which links are mine without an account?', 'When you create your first link, Linki sets a cookie in your browser. It lasts a year and renews every time you visit. If you clear it or switch browsers, the list is hidden and cannot be recovered, because there is no account.'],
   ['Do Linki links expire?', 'No. Linki short links do not expire.'],
-  ['What does Linki not do?', "Linki doesn't offer custom domains or QR codes, and it doesn't record countries or referrers. If you need those, Bitly's paid plans offer them."],
+  ['What does Linki not do?', "Linki doesn't offer custom domains, and it doesn't record countries or referrers. If you need those, Bitly's paid plans offer them."],
+  ['Does my QR code expire?', 'No. A Linki QR code is a normal short link: no trial, no scan limit and no ads. It keeps working as long as Linki does.'],
+  ['Is there a watermark?', 'No.'],
+  ['Can I make a bank-transfer (VietQR) code?', 'No. Linki only makes QR codes for links. To receive a payment, use the QR code in your bank app.'],
+  ['Does a Linki QR code work if Linki is offline?', 'No. The QR code points at a Linki short link, so the site has to be up. Unlike a static QR code that stores the destination in the image itself, this is how scans can be counted and a link can be turned off after an abuse report.'],
 ];
 const FAQ_VI = [
   ['Linki là gì?', 'Linki là công cụ rút gọn link miễn phí tại linki.ing. Bạn dán link dài, tự đặt tên phía sau linki.ing/ nếu muốn, và nhận link ngắn kèm thống kê lượt click. Không cần tài khoản, không cần email, không có gói trả phí.'],
@@ -898,7 +964,11 @@ const FAQ_VI = [
   ['Có trang quảng cáo trước khi mở link không?', 'Không. Link ngắn của Linki dùng chuyển hướng 302 thẳng đến trang đích, không có trang quảng cáo hay đếm ngược.'],
   ['Không có tài khoản thì Linki biết link nào là của tôi bằng cách nào?', 'Khi bạn tạo link đầu tiên, Linki lưu một cookie trong trình duyệt. Cookie có hạn một năm và tự gia hạn mỗi lần bạn truy cập. Nếu xóa cookie hoặc đổi trình duyệt, danh sách sẽ bị ẩn và không khôi phục được, vì không có tài khoản.'],
   ['Link của Linki có hết hạn không?', 'Không. Link rút gọn của Linki không hết hạn.'],
-  ['Linki chưa làm được gì?', 'Linki chưa hỗ trợ tên miền riêng và mã QR, và không ghi nhận quốc gia hay nguồn truy cập. Nếu cần những tính năng đó, các gói trả phí của Bitly có hỗ trợ.'],
+  ['Linki chưa làm được gì?', 'Linki chưa hỗ trợ tên miền riêng, và không ghi nhận quốc gia hay nguồn truy cập. Nếu cần những tính năng đó, các gói trả phí của Bitly có hỗ trợ.'],
+  ['Mã QR có hết hạn không?', 'Không. Mã QR của Linki là một link ngắn bình thường: không dùng thử, không giới hạn lượt quét, không quảng cáo. Mã vẫn dùng được chừng nào Linki còn hoạt động.'],
+  ['Có watermark không?', 'Không.'],
+  ['Có tạo được mã QR chuyển khoản (VietQR) không?', 'Không. Linki chỉ tạo mã QR cho link. Để nhận tiền, hãy dùng mã QR trong ứng dụng ngân hàng của bạn.'],
+  ['Linki tắt thì mã QR còn dùng được không?', 'Không. Mã QR trỏ tới một link ngắn của Linki, nên site cần đang hoạt động. Khác với mã QR tĩnh (nội dung nằm sẵn trong hình), cách này cho phép đếm lượt quét và tắt link nếu có báo cáo lạm dụng.'],
 ];
 
 async function homePage(request, env, url, state = {}, vi = false) {
@@ -914,17 +984,21 @@ async function homePage(request, env, url, state = {}, vi = false) {
     if (link) {
       const shortUrl = `${url.origin}/${link.code}`;
       const asked = url.searchParams.get('asked') || '';
+      const takenText = vi
+        ? 'đã được dùng, nên link của bạn có thêm đuôi ngắn. Bạn có thể đổi tên ở trên.'
+        : 'was already taken, so your link has a short ending. You can change the name above.';
       const note =
         CODE_RE.test(asked) && asked !== link.code
-          ? `<p class="tk">“${esc(asked)}” ${noOrphan('was already taken, so your link has a short ending. You can change the name above.')}</p>`
+          ? `<p class="tk">“${esc(asked)}” ${noOrphan(takenText)}</p>`
           : '';
       created = `
       <section class="rc" aria-live="polite">
-        <p class="cap">Your short link is ready</p>
+        <p class="cap">${vi ? 'Link ngắn của bạn đã sẵn sàng' : 'Your short link is ready'}</p>
         ${renameForm(link, url, 'home')}
-        <p class="go">Goes to ${esc(truncate(link.destination, 70))}</p>
+        <p class="go">${vi ? 'Dẫn tới' : 'Goes to'} ${esc(truncate(link.destination, 70))}</p>
         ${note}
-        <button type="button" class="cl" data-copy="${esc(shortUrl)}">Copy link</button>
+        <button type="button" class="cl" data-copy="${esc(shortUrl)}">${vi ? 'Sao chép link' : 'Copy link'}</button>
+        ${qrBox(link.code, url, vi)}
       </section>`;
     }
   }
@@ -976,7 +1050,7 @@ async function homePage(request, env, url, state = {}, vi = false) {
       <section>
         <h1>${h1}</h1>
         <p class="lede">${lede}</p>
-        <form method="post" action="/create" class="create">
+        <form method="post" action="/create" class="create">${vi ? '\n          <input type="hidden" name="lang" value="vi">' : ''}
           <label class="sr" for="url">${urlLabel}</label>
           <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autofocus required
             placeholder="${urlPlaceholder}" maxlength="${MAX_URL_LENGTH}" value="${esc(state.rawUrl || '')}">
@@ -1022,6 +1096,27 @@ async function homePage(request, env, url, state = {}, vi = false) {
       ? [appGraph(url.origin, true), faqLd('vi', FAQ_VI)]
       : [appGraph(url.origin, false)],
   });
+}
+
+// The collapsed QR block on the result card. No script: details/summary only.
+function qrBox(code, url, vi) {
+  const label = `${vi ? 'Mã QR cho' : 'QR code for'} ${url.host}/${code}`;
+  return `<details class="qrbox">
+          <summary>${vi ? 'Mã QR' : 'QR code'}</summary>
+          <div class="qrprev">
+            ${qrInline(url.origin, code, label)}
+            ${qrActions(code, vi ? 'Tải về' : 'Download')}
+            <p class="qrcap">${vi ? 'Mỗi lượt quét đều được đếm. Mã QR này không bao giờ hết hạn.' : 'Each scan is counted. This QR code never expires.'}</p>
+          </div>
+        </details>`;
+}
+
+function qrActions(code, downloadLabel) {
+  const c = esc(code);
+  return `<p class="qract">
+              <a class="qr-dl" href="/qr/${c}.png?dl=1" download="linki-${c}.png">${downloadLabel}</a>
+              <a class="qr-svg" href="/qr/${c}.svg?dl=1">SVG</a>
+            </p>`;
 }
 
 async function faqPage(request, env, url) {
@@ -1172,6 +1267,12 @@ async function detailPage(request, env, url, code) {
   )
     .bind(code)
     .first();
+  // QR scans are already in the totals above. This is the people-only part from /q/.
+  const scans = await env.DB.prepare(
+    `SELECT COUNT(*) AS clicks FROM clicks WHERE code = ? AND src = 'qr' AND ${humanClicks()}`
+  )
+    .bind(code)
+    .first();
   const daily = await env.DB.prepare(
     `SELECT CAST((ts + ?) / 86400 AS INTEGER) AS day, COUNT(*) AS clicks, COUNT(DISTINCT visitor_hash) AS uniques
      FROM clicks WHERE code = ? AND ts >= ? AND ${humanClicks()} GROUP BY day`
@@ -1188,7 +1289,12 @@ async function detailPage(request, env, url, code) {
   const max = Math.max(1, ...days.map((d) => d.clicks));
   const totalClicks = Number(people.clicks);
   const uniqueClicks = Number(people.uniques);
+  const qrScans = Number(scans.clicks);
   const shortUrl = `${url.origin}/${link.code}`;
+  // The fourth stat appears only once a scan has been counted.
+  const qrStat = qrScans
+    ? `\n      <div class="stat t4"><span class="label">From QR scans</span><span class="num">${qrScans.toLocaleString('en-US')}</span></div>`
+    : '';
 
   const bars = days
     .map((d) => {
@@ -1212,10 +1318,10 @@ async function detailPage(request, env, url, code) {
       </div>
     </div>
 
-    <div class="stats">
+    <div class="stats${qrScans ? ' with-qr' : ''}">
       <div class="stat t1"><span class="label">Total&nbsp;clicks</span><span class="num">${totalClicks.toLocaleString('en-US')}</span></div>
       <div class="stat t2"><span class="label">Unique&nbsp;clicks</span><span class="num">${uniqueClicks.toLocaleString('en-US')}</span></div>
-      <div class="stat t3"><span class="label">Last&nbsp;${CHART_DAYS}&nbsp;days</span><span class="num">${last30.toLocaleString('en-US')}</span></div>
+      <div class="stat t3"><span class="label">Last&nbsp;${CHART_DAYS}&nbsp;days</span><span class="num">${last30.toLocaleString('en-US')}</span></div>${qrStat}
     </div>
 
     <section class="chartcard">
@@ -1224,6 +1330,14 @@ async function detailPage(request, env, url, code) {
       <div class="axis"><span>${formatDay(days[0].day)}</span><span>Today · ${days[days.length - 1].clicks}</span></div>
     </section>
     <p class="note">${noOrphan(`${offset ? `Days follow your time zone (${utcLabel(offset)}).` : 'Days are in UTC.'} Unique clicks count each visitor once per day. Link previews, known bots, data-center networks and Linki's own checks are not included.`)}</p>
+    <section class="qrcard">
+      <div class="qrprev">${qrInline(url.origin, link.code, `QR code for ${url.host}/${link.code}`)}</div>
+      <div>
+        <h2>QR code</h2>
+        <p>Each scan is counted. This QR code never expires.</p>
+        ${qrActions(link.code, 'Download')}
+      </div>
+    </section>
     <div class="rnz">
       <p>${link.click_count > RENAME_MAX_CLICKS ? esc(noOrphan(RENAME_LOCKED)) : noOrphan('Change the name. The old address keeps working and forwards to the new one.')}</p>
       ${link.click_count > RENAME_MAX_CLICKS ? '' : `<div class="rnw">${renameForm(link, url, 'detail')}</div>`}
@@ -1571,7 +1685,7 @@ const MCP_TOOLS = [
     name: 'list_links',
     title: 'List your links',
     description:
-      "List this connector's short links: slug, short URL, destination, label, created date, total clicks, and unique visitors. Clicks and unique visitors count people only: a click labeled human, and an older click with no label. Bot, data-center and internal clicks are left out. Unique visitors are counted once per link per day. Referrers, countries and raw network addresses are not stored.",
+      "List this connector's short links: slug, short URL, destination, label, created date, total clicks, QR scans, and unique visitors. Clicks and unique visitors count people only: a click labeled human, and an older click with no label. Bot, data-center and internal clicks are left out. clicks includes QR scans; qr_scans is the people-only subset that came from /q/. Unique visitors are counted once per link per day. Referrers, countries and raw network addresses are not stored.",
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -1587,7 +1701,7 @@ const MCP_TOOLS = [
     name: 'link_report',
     title: 'Link report',
     description:
-      'Clicks and unique visitors per UTC day for one link. days defaults to 30 (max 365). Counts are people only: a click labeled human, and an older click with no label. excluded shows how many clicks were left out as bot, datacenter or internal. include_all also returns a total for each label. Referrers, countries and raw network addresses are not stored.',
+      'Clicks and unique visitors per UTC day for one link. days defaults to 30 (max 365). Counts are people only: a click labeled human, and an older click with no label. clicks includes QR scans; qr_scans is the people-only subset that came from /q/. excluded shows how many clicks were left out as bot, datacenter or internal. include_all also returns a total for each label. Referrers, countries and raw network addresses are not stored.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1614,6 +1728,7 @@ const MCP_TOOLS = [
         destination: { type: 'string' },
         days: { type: 'integer' },
         clicks: { type: 'integer' },
+        qr_scans: { type: 'integer' },
         unique_visitors: { type: 'integer' },
         daily: { type: 'array' },
         excluded: { type: 'object' },
@@ -1626,7 +1741,7 @@ const MCP_TOOLS = [
     name: 'clicks_summary',
     title: 'Clicks summary',
     description:
-      "Click and unique-visitor totals for all of this connector's links over a UTC range, plus a per-link breakdown. days defaults to 7 (max 365). Counts are people only: a click labeled human, and an older click with no label. excluded shows how many clicks were left out as bot, datacenter or internal. include_all also returns a total for each label. Referrers, countries and raw network addresses are not stored.",
+      "Click and unique-visitor totals for all of this connector's links over a UTC range, plus a per-link breakdown. days defaults to 7 (max 365). Counts are people only: a click labeled human, and an older click with no label. clicks includes QR scans; qr_scans is the people-only subset that came from /q/. excluded shows how many clicks were left out as bot, datacenter or internal. include_all also returns a total for each label. Referrers, countries and raw network addresses are not stored.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1648,6 +1763,7 @@ const MCP_TOOLS = [
       properties: {
         days: { type: 'integer' },
         clicks: { type: 'integer' },
+        qr_scans: { type: 'integer' },
         unique_visitors: { type: 'integer' },
         links: { type: 'array' },
         excluded: { type: 'object' },
@@ -1659,7 +1775,7 @@ const MCP_TOOLS = [
   {
     name: 'create_link',
     title: 'Create a short link',
-    description: `Create a short link for a destination URL. The short link is public: anyone who has it can open it. Before you call this, ask the user one short question, in these words: "${TRACK_QUESTION}" If they say no, call it with url and name only and ask nothing else. If they say yes, ask in plain words where it is shared, what kind of post it is, which campaign, and how to tell versions apart (for example a1h1 for angle 1 hook 1). Then pass utm_source, utm_medium, utm_campaign, utm_content, utm_term, or campaign. Never a five-field form. If a saved campaign fits, offer it in one line: "${CAMPAIGN_OFFER}" Use the real name in place of spring-sale. After a tracked link that did not come from a saved campaign, offer once: "${SAVE_OFFER}" name is optional. If that name is taken, a short ending is added and the result says so. This does not delete or change an existing link. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day.`,
+    description: `Create a short link for a destination URL. The short link is public: anyone who has it can open it. Before you call this, ask the user one short question, in these words: "${TRACK_QUESTION}" If they say no, call it with url and name only and ask nothing else. If they say yes, ask in plain words where it is shared, what kind of post it is, which campaign, and how to tell versions apart (for example a1h1 for angle 1 hook 1). Then pass utm_source, utm_medium, utm_campaign, utm_content, utm_term, or campaign. Never a five-field form. If a saved campaign fits, offer it in one line: "${CAMPAIGN_OFFER}" Use the real name in place of spring-sale. After a tracked link that did not come from a saved campaign, offer once: "${SAVE_OFFER}" name is optional. If that name is taken, a short ending is added and the result says so. This does not delete or change an existing link. The response includes QR image URLs (qr_png_url, qr_svg_url) and the scan URL they encode. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day.`,
     inputSchema: {
       type: 'object',
       description: `${UTM_PRECEDENCE} Values are trimmed, lowercased and URL-encoded. The existing query and fragment stay, and a UTM key is not written twice. If utm_content is omitted while other UTM tags or a campaign are used, and the URL does not already have utm_content, it becomes the short link's slug.`,
@@ -1694,6 +1810,9 @@ const MCP_TOOLS = [
         slug: { type: 'string' },
         short_url: { type: 'string' },
         destination: { type: 'string' },
+        qr_png_url: { type: 'string' },
+        qr_svg_url: { type: 'string' },
+        scan_url: { type: 'string' },
         note: { type: 'string' },
         campaign: { type: 'string' },
       },
@@ -1710,6 +1829,40 @@ const MCP_TOOLS = [
       destructiveHint: false,
       idempotentHint: false,
       openWorldHint: true,
+    },
+  },
+  {
+    name: 'get_qr_code',
+    title: 'Get a QR code',
+    description:
+      'Return the QR code for a short link. The QR encodes https://<host>/q/<slug> and never expires. Anyone who has the slug can fetch the image; no owner check. SVG and PNG have no watermark. Scans of the /q/ URL are counted separately from ordinary clicks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Short link code, for example abc123.' },
+        format: {
+          type: 'string',
+          enum: ['svg', 'png'],
+          description: 'File to include in the response. Default svg.',
+        },
+      },
+      required: ['slug'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string' },
+        scan_url: { type: 'string' },
+        svg_url: { type: 'string' },
+        png_url: { type: 'string' },
+      },
+      required: ['slug', 'scan_url', 'svg_url', 'png_url'],
+    },
+    annotations: {
+      title: 'Get a QR code',
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
     },
   },
   {
@@ -2060,6 +2213,7 @@ async function callTool(request, env, url, ownerId, params) {
   if (call.name === 'link_report') return reportLink(env, origin, ownerId, args);
   if (call.name === 'clicks_summary') return reportSummary(env, origin, ownerId, args);
   if (call.name === 'create_link') return createFromAgent(request, env, url, ownerId, args);
+  if (call.name === 'get_qr_code') return getQrCode(env, origin, args);
   if (call.name === 'save_campaign') return saveCampaign(env, ownerId, args);
   if (call.name === 'list_campaigns') return listCampaigns(env, ownerId);
   if (call.name === 'get_campaign') return getCampaign(env, ownerId, args);
@@ -2096,6 +2250,9 @@ async function createFromAgent(request, env, url, ownerId, args) {
     slug: made.code,
     short_url: `${url.origin}/${made.code}`,
     destination: made.destination,
+    qr_png_url: `${url.origin}/qr/${made.code}.png`,
+    qr_svg_url: `${url.origin}/qr/${made.code}.svg`,
+    scan_url: `${url.origin}/q/${made.code}`,
   };
   if (made.taken) {
     body.note = `The name "${made.taken}" was already taken, so a short ending was added.`;
@@ -2110,6 +2267,32 @@ async function createFromAgent(request, env, url, ownerId, args) {
     }
   }
   return toolText(body);
+}
+
+// Public, like the QR image: any slug that is live, whoever owns it. format
+// png also returns the image itself, so a chat client can show it. svg (the
+// default) returns the URLs only.
+async function getQrCode(env, origin, args) {
+  const format = args.format === undefined || args.format === null ? 'svg' : args.format;
+  if (format !== 'svg' && format !== 'png') return toolError('format must be svg or png.');
+  const code = typeof args.slug === 'string' ? args.slug.trim().toLowerCase() : '';
+  if (!CODE_RE.test(code)) return toolError('Link not found.');
+  const link = await findPublicLink(env, code);
+  if (!linkIsServable(link)) return toolError('Link not found.');
+  const data = {
+    slug: code,
+    scan_url: `${origin}/q/${code}`,
+    svg_url: `${origin}/qr/${code}.svg`,
+    png_url: `${origin}/qr/${code}.png`,
+  };
+  const result = toolText(data);
+  if (format === 'png') {
+    const png = await renderQrPng(data.scan_url);
+    let binary = '';
+    for (let i = 0; i < png.length; i += 0x8000) binary += String.fromCharCode(...png.subarray(i, i + 0x8000));
+    result.content.push({ type: 'image', data: btoa(binary), mimeType: 'image/png' });
+  }
+  return result;
 }
 
 // Returns { decorate, campaign } when this call adds tags, { decorate: null }
@@ -2396,7 +2579,8 @@ async function reportLinks(env, origin, ownerId) {
   const { results } = await env.DB.prepare(
     `SELECT l.code, l.destination, l.label, l.created_at,
             COUNT(c.id) AS click_count,
-            COUNT(DISTINCT c.visitor_hash) AS uniques
+            COUNT(DISTINCT c.visitor_hash) AS uniques,
+            COALESCE(SUM(CASE WHEN c.src = 'qr' THEN 1 ELSE 0 END), 0) AS qr_scans
      FROM links l
      LEFT JOIN clicks c ON c.code = l.code AND ${humanClicks('c')}
      WHERE l.owner_id = ?
@@ -2436,6 +2620,11 @@ async function reportLink(env, origin, ownerId, args) {
   )
     .bind(slug, range.since)
     .all();
+  const scans = await env.DB.prepare(
+    `SELECT COUNT(*) AS clicks FROM clicks WHERE code = ? AND ts >= ? AND src = 'qr' AND ${humanClicks()}`
+  )
+    .bind(slug, range.since)
+    .first();
   const byDay = new Map(results.map((row) => [Number(row.day), row]));
   const daily = [];
   for (let day = range.start; day <= range.today; day++) {
@@ -2461,6 +2650,7 @@ async function reportLink(env, origin, ownerId, args) {
     from: isoFromDay(range.start),
     to: isoFromDay(range.today),
     clicks: daily.reduce((sum, day) => sum + day.clicks, 0),
+    qr_scans: Number(scans.clicks),
     unique_visitors: daily.reduce((sum, day) => sum + day.unique_visitors, 0),
     daily,
     excluded: excludedClicks(counts),
@@ -2478,7 +2668,8 @@ async function reportSummary(env, origin, ownerId, args) {
   const { results } = await env.DB.prepare(
     `SELECT l.code, l.destination, l.label, l.created_at,
             COUNT(c.id) AS clicks,
-            COUNT(DISTINCT c.visitor_hash) AS uniques
+            COUNT(DISTINCT c.visitor_hash) AS uniques,
+            COALESCE(SUM(CASE WHEN c.src = 'qr' THEN 1 ELSE 0 END), 0) AS qr_scans
      FROM links l
      LEFT JOIN clicks c ON c.code = l.code AND c.ts >= ? AND ${humanClicks('c')}
      WHERE l.owner_id = ?
@@ -2502,6 +2693,7 @@ async function reportSummary(env, origin, ownerId, args) {
     from: isoFromDay(range.start),
     to: isoFromDay(range.today),
     clicks: links.reduce((sum, link) => sum + link.clicks, 0),
+    qr_scans: links.reduce((sum, link) => sum + link.qr_scans, 0),
     unique_visitors: links.reduce((sum, link) => sum + link.unique_visitors, 0),
     links,
     excluded: excludedClicks(counts),
@@ -2540,6 +2732,7 @@ function linkSummary(row, origin, allTime) {
     label: row.label || null,
     ...(allTime ? { created: isoFromUnix(row.created_at) } : {}),
     clicks: Number(allTime ? row.click_count : row.clicks),
+    qr_scans: Number(row.qr_scans || 0),
     unique_visitors: Number(row.uniques),
   };
 }
@@ -3715,7 +3908,9 @@ async function mcpDocsPage(request, env, url) {
         <li><code>list_links</code> lists this browser's links with people-only click totals.</li>
         <li><code>link_report</code> is daily clicks for one link. The default is 30 days.</li>
         <li><code>clicks_summary</code> is totals across your links. The default is 7 days.</li>
-        <li><code>create_link</code> makes a public short link. The agent should ask, in one question, whether you want click tracking before it adds tags. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day.</li>
+        <li><code>list_links</code>, <code>link_report</code>, and <code>clicks_summary</code> include <code>qr_scans</code> (people-only). Clicks already include QR scans.</li>
+        <li><code>create_link</code> makes a public short link. The agent should ask, in one question, whether you want click tracking before it adds tags. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. It also returns <code>qr_png_url</code> and <code>qr_svg_url</code>.</li>
+        <li><code>get_qr_code</code> returns the scan URL and QR image URLs for a public short link.</li>
         <li><code>save_campaign</code>, <code>list_campaigns</code>, and <code>get_campaign</code> store and read named tracking tags for this browser. Nothing is deleted.</li>
       </ul>
       <p>Reports count people: a human click, and an older click with no label. They do not include bot, data-center, or internal clicks, and they do not include referrers or countries. Disconnect an app under Connected apps on Your links.</p>
@@ -5567,6 +5762,18 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .mcpf strong{color:var(--ink);font-weight:600}
 .cl{align-self:flex-start;height:44px;margin-top:auto;padding:0 22px;border:0;background:#FFFFFF;color:#1E2330;font-weight:700}
 .rc .copied{background:var(--pink);color:var(--on-pink)}
+/* QR code: a text control under Copy, closed until asked for. No script. */
+.qrbox{align-self:flex-start;max-width:100%;margin-top:10px}
+.qrbox summary{display:inline-flex;align-items:center;min-height:44px;font-weight:700;font-size:15px;cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
+.qrbox summary::-webkit-details-marker{display:none}
+.qrbox summary::marker{content:""}
+.qrbox .qrprev{display:grid;justify-items:start;gap:12px;margin-top:4px}
+.qrbox svg{display:block;width:160px;height:160px;border-radius:12px;background:#FFFFFF}
+.qract{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.qr-dl{display:inline-flex;align-items:center;height:38px;padding:0 18px;border-radius:999px;background:#FFFFFF;color:#1E2330;font-weight:700;font-size:14px;text-decoration:none}
+.qr-svg{display:inline-flex;align-items:center;min-height:38px;font-size:14px;font-weight:600}
+.rc .qr-svg{color:inherit}
+.qrcap{max-width:70%;font-size:13px;white-space:normal}
 .pv{min-width:0}
 .pv .ex{align-self:flex-start;max-width:100%;min-width:0;margin-top:14px;padding:12px 16px;border-radius:999px;background:#fff;color:#1E2330;font:700 22px/1.2 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv .foot{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin-top:auto;align-self:flex-start;max-width:100%;min-width:0}
@@ -5652,6 +5859,17 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .bar.today span{background:var(--accent);box-shadow:0 0 0 3px var(--paper),0 0 0 5px var(--accent)}
 .axis{display:flex;justify-content:space-between;margin-top:12px;font-size:13px;font-weight:600;color:var(--muted)}
 .note{margin-top:14px;font-size:13px;color:var(--muted)}
+.stats.with-qr{grid-template-columns:repeat(4,minmax(0,1fr))}
+.qrcard{display:flex;align-items:center;gap:24px;margin-top:14px;padding:22px;border-radius:22px;background:var(--paper)}
+.qrcard .qrprev{flex:none}
+.qrcard svg{display:block;width:128px;height:128px;border-radius:10px;background:#FFFFFF}
+.qrcard h2{font-size:22px;letter-spacing:0}
+.qrcard p{margin-top:6px;font-size:14px;color:var(--muted)}
+.qrcard .qract{margin-top:12px}
+.qrcard .qr-dl{background:var(--ink);color:var(--on-ink)}
+.qrcard .qr-svg{color:var(--ink)}
+/* Four stats of 58px numbers need the width. Below it they sit 2 by 2. */
+@media (max-width:820px){.stats.with-qr{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* message pages */
 .msg{display:grid;justify-items:center;padding:8vh 0 24px;text-align:center}
@@ -5729,7 +5947,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .rc .rn{font-size:18px}
   .rc .rn.long{font-size:15px}
   .chip .host{display:none}
-  .go,.tk{max-width:100%}
+  .go,.tk,.qrcap{max-width:100%}
   .mcpf{flex-wrap:wrap}
   .mcpf .secondary{flex:1 1 100%}
   .cl{align-self:stretch;margin-top:18px}
@@ -5742,6 +5960,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .stat{min-height:96px;padding:14px}
   .stat .label{font-size:12px}
   .stat .num{font-size:30px}
+  .qrcard{flex-direction:column;align-items:flex-start;gap:16px;padding:18px}
   .chh h2{font-size:18px}
   .chart{height:140px;gap:3px}
   .status{font-size:72px}
