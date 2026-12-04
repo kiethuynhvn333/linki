@@ -10,7 +10,7 @@ import { renderQrSvg, renderQrPng } from './qr.js';
 // Bloom filters of the bundled domain lists (scripts/build-safety-lists.mjs).
 import safetyListData from './safety-lists.bin';
 import { openFilters } from './bloom.js';
-import { bareDestHost, classifyHosts, classifyOffline, inspectDestination, needsDns, askWithin } from './safety.js';
+import { bareDestHost, classifyHosts, classifyOffline, inspectDestination, needsDns, askWithin, dohCategory, heuristics, toUnicode } from './safety.js';
 
 const PNG_ASSETS = {
   '/og.png': ogImage,
@@ -25,7 +25,7 @@ const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // no i, l, o, 0, 1
 const CODE_LENGTH = 6;
 // Names nobody can take as a custom link name: Linki's own paths, plus a few kept for later.
 const RESERVED = new Set([
-  'links', 'create', 'api', 'admin', 'static', 'mcp', 'mcp-review', 'review', 'new', 'app',
+  'links', 'create', 'api', 'admin', 'static', 'mcp', 'mcp-review', 'mcp-admin', 'review', 'new', 'app',
   'www', 'about', 'help', 'login', 'signup', 'account', 'settings', 'terms', 'privacy', 'support',
   'docs', 'oauth', 'icon', 'linki',
   // Public pages and names kept for later. vi, en and vs are also shorter than
@@ -43,6 +43,7 @@ const NAME_MAX_LENGTH = 40;
 const CODE = '[a-z0-9][a-z0-9-]{1,38}[a-z0-9]';
 const CODE_RE = new RegExp(`^${CODE}$`);
 const SHORT_RE = new RegExp(`^/(${CODE})$`);
+const PREVIEW_RE = new RegExp(`^/(${CODE})(?:\\+|%2b)$`);
 const DETAIL_RE = new RegExp(`^/links/(${CODE})$`);
 // QR scans and QR images. q and qr are shorter than a custom name, so no link can take them.
 const QR_SCAN_RE = new RegExp(`^/q/(${CODE})$`);
@@ -172,6 +173,10 @@ const ROBOTS_TXT = [
   'Allow: /support?',
   'Allow: /docs/mcp$',
   'Allow: /docs/mcp?',
+  'Allow: /safety$',
+  'Allow: /safety?',
+  'Allow: /vi/safety$',
+  'Allow: /vi/safety?',
   'Disallow: /',
   '',
   '# AI answer engines and AI search crawlers: same public pages',
@@ -202,6 +207,10 @@ const ROBOTS_TXT = [
   'Allow: /support?',
   'Allow: /docs/mcp$',
   'Allow: /docs/mcp?',
+  'Allow: /safety$',
+  'Allow: /safety?',
+  'Allow: /vi/safety$',
+  'Allow: /vi/safety?',
   'Disallow: /',
   '',
   'Sitemap: https://linki.ing/sitemap.xml',
@@ -232,6 +241,9 @@ const ROBOTS_TXT = [
   'Disallow: /mcp-review$',
   'Disallow: /mcp-review?',
   'Disallow: /mcp-review/',
+  'Disallow: /mcp-admin$',
+  'Disallow: /mcp-admin?',
+  'Disallow: /mcp-admin/',
   'Disallow: /create$',
   'Disallow: /create?',
   'Disallow: /review$',
@@ -252,6 +264,7 @@ Key facts:
 - Custom short link names are free and can be renamed later; the old name forwards to the new one.
 - Click stats are free: daily clicks and daily unique visitors per link. Bots and link previews are not counted. Countries and referrers are not stored.
 - Every short link has a QR code (SVG and PNG) that never expires, with no watermark and no sign-up. Scans of /q/<code> are counted separately from ordinary clicks.
+- Safe links: Linki refuses gambling, adult, phishing and malware destinations, re-checks links at least weekly, and turns off links that turn bad. Anyone can report a link at /report. Add + to a short link (linki.ing/abc123+) to see where it goes before clicking.
 - Not offered: custom domains.
 - Works with Claude, ChatGPT, Cursor and other MCP clients at https://linki.ing/mcp.
 - Open source (MIT): https://github.com/kiethuynhvn333/linki
@@ -263,6 +276,7 @@ Key facts:
 - [Trang chủ (Tiếng Việt)](https://linki.ing/vi): rút gọn link, câu hỏi thường gặp
 - [Connect an agent](https://linki.ing/docs/mcp): Claude, ChatGPT, Cursor setup and MCP tools
 - [Privacy](https://linki.ing/privacy): what is stored
+- [Safety](https://linki.ing/safety): what Linki refuses, how it checks, how to report ([Tiếng Việt](https://linki.ing/vi/safety))
 - [Support](https://linki.ing/support): help via GitHub issues
 `;
 
@@ -282,6 +296,14 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
   <url><loc>https://linki.ing/docs/mcp</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/privacy</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/support</loc><lastmod>2026-11-25</lastmod></url>
+  <url><loc>https://linki.ing/safety</loc><lastmod>2026-12-04</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/safety"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/safety"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/safety"/></url>
+  <url><loc>https://linki.ing/vi/safety</loc><lastmod>2026-12-04</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/safety"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/safety"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/safety"/></url>
 </urlset>
 `;
 
@@ -299,6 +321,9 @@ const worker = {
       if (reviewEnabled(env) && isReviewKeyRoute(path)) {
         return await reviewKeyRoute(request, env, url);
       }
+      // The admin MCP carries ADMIN_KEY in the path, like the review routes.
+      // Without the secret, or with a wrong key, it is a 404.
+      if (path === '/mcp-admin' || path.startsWith('/mcp-admin/')) return await adminMcpEndpoint(request, env, url);
       if (method === 'POST' && !skipsOriginCheck(path) && !sameOrigin(request, url)) {
         if (reviewEnabled(env) || !isReviewPath(path)) {
           return await messagePage(request, env, 403, 'Request blocked', 'This form was sent from another site.');
@@ -320,6 +345,11 @@ const worker = {
       if (path === '/support' && method === 'GET') return supportPage(request, env, url);
       if (path === '/docs/mcp' && method === 'GET') return mcpDocsPage(request, env, url);
       if (path === '/faq' && method === 'GET') return faqPage(request, env, url);
+      if ((path === '/safety' || path === '/vi/safety') && method === 'GET') return safetyPage(request, env, url, path === '/vi/safety');
+      if (path === '/report' || path === '/vi/report') {
+        if (method === 'GET') return reportPage(request, env, url, path === '/vi/report');
+        if (method === 'POST') return submitReport(request, env, url, path === '/vi/report');
+      }
       if (path === '/vi' && method === 'GET') return homePage(request, env, url, {}, true);
       if (path === '/llms.txt' && method === 'GET') return staticText(LLMS_TXT, 'text/plain; charset=utf-8');
       if (path === '/sitemap.xml' && method === 'GET') return staticText(SITEMAP_XML, 'application/xml; charset=utf-8');
@@ -349,6 +379,9 @@ const worker = {
       // Short links ignore capitals, so linki.ing/Hello and linki.ing/hello are one link.
       // Reserved names (review, mcp-review, links, …) are Linki's own paths.
       // A custom name is never stored as one of them, and a stored row cannot take the path either.
+      // linki.ing/<code>+ previews a link. + is never part of a code.
+      const preview = path.toLowerCase().match(PREVIEW_RE);
+      if (preview && method === 'GET' && !RESERVED.has(preview[1])) return previewPage(request, env, url, preview[1]);
       const short = path.toLowerCase().match(SHORT_RE);
       if (short && method === 'GET' && !RESERVED.has(short[1])) return redirect(request, env, ctx, short[1]);
       return await messagePage(request, env, 404, 'Page not found', 'There is nothing at this address.');
@@ -425,8 +458,9 @@ function sameOrigin(request, url) {
 // ---------- redirect ----------
 
 // The one gate for serving a link: the redirect, /q/, the QR images and the
-// QR on pages. Only 'active' is served. 'blocked' (the safety switch) and any
-// other status get no redirect, no QR and no click.
+// QR on pages. Only 'active' is served. 'blocked' (the safety switch) shows the
+// blocked page, 'review' the check-before-you-continue page, and any other
+// status the 410 page: none of them gets a redirect, a QR or a click.
 function linkIsServable(link) {
   return Boolean(link) && link.status === 'active';
 }
@@ -434,7 +468,7 @@ function linkIsServable(link) {
 // The link a public path points at, or null. A renamed name forwards to the
 // link's current code. A deleted name does not.
 async function findPublicLink(env, code) {
-  const link = await env.DB.prepare('SELECT code, destination, status, safety_category FROM links WHERE code = ?')
+  const link = await env.DB.prepare('SELECT code, destination, status, safety_category, safety_source, safety_checked_at, dest_host FROM links WHERE code = ?')
     .bind(code)
     .first();
   if (link) return link;
@@ -443,7 +477,7 @@ async function findPublicLink(env, code) {
     .bind(code)
     .first();
   if (!retired || !retired.link_code) return null;
-  return await env.DB.prepare('SELECT code, destination, status, safety_category FROM links WHERE code = ?')
+  return await env.DB.prepare('SELECT code, destination, status, safety_category, safety_source, safety_checked_at, dest_host FROM links WHERE code = ?')
     .bind(retired.link_code)
     .first();
 }
@@ -457,6 +491,7 @@ async function redirect(request, env, ctx, code, src = null) {
   if (!linkIsServable(link)) {
     // The status is already in this row: a blocked link costs no extra read.
     if (link.status === 'blocked') return await blockedPage(request, env, link);
+    if (link.status === 'review') return await reviewStep(request, env, link);
     return await messagePage(request, env, 410, 'Link unavailable', 'This short link has been turned off.');
   }
   if (shouldCount(request)) {
@@ -594,13 +629,35 @@ async function pruneClicks(env) {
 }
 
 async function dailyJobs(env) {
-  for (const job of [pruneClicks, safetyRescan]) {
+  for (const job of [pruneClicks, safetyRescan, safetyCanary]) {
     try {
       await job(env);
     } catch (err) {
       console.error(err);
     }
   }
+}
+
+// ---------- own-domain canary (spec 3.3) ----------
+
+// Once a day: is linki.ing itself filtered by Cloudflare's family or security
+// DNS? If so, one open queue entry says so (never a second one while it is
+// open). One or two DNS questions, counted in the daily job's budget.
+const OWN_DOMAIN = 'linki.ing';
+
+async function safetyCanary(env) {
+  const [answer] = await askWithin([OWN_DOMAIN], { fetchImpl: (input, init) => fetch(input, init) }, 3000);
+  if (!answer || !answer.ok || !answer.category) return { filtered: false, ok: Boolean(answer && answer.ok) };
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO abuse_reports (created_at, kind, code, host, reason, note, reporter_hash)
+       SELECT ?, 'report', NULL, ?, 'canary', ?, 'canary'
+       WHERE NOT EXISTS (SELECT 1 FROM abuse_reports WHERE reason = 'canary' AND status = 'open')`
+    ).bind(now, OWN_DOMAIN, `Our own domain is filtered by Cloudflare DNS (${answer.detail}). Check which link got us listed.`),
+    safetyEventStatement(env, { event: 'canary_filtered', via: 'cron', host: OWN_DOMAIN, category: answer.category, source: 'dns', detail: answer.detail, ts: now }),
+  ]);
+  return { filtered: true };
 }
 
 // ---------- safety re-check (daily cron) ----------
@@ -844,10 +901,16 @@ async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, l
   // L1 safety: lists, heuristics and DNS. A refusal is recorded (host, never
   // the full URL) so strikes and the Safety page can count it.
   const gate = await safetyGate(env, checked.hosts);
+  // Under review (spec 3.4): made, but its visitors see a "check before you
+  // continue" page. An admin 'review' row or the review sentinel does it from
+  // day one; two weak signals only once SAFETY_WEAK is 'review' (D13).
+  const review =
+    gate.mode === 'enforce' &&
+    (gate.verdict === 'review' || (gate.weakReview && env.SAFETY_WEAK === 'review'));
   if (gate.verdict === 'block' || gate.verdict === 'review' || gate.weak.length) {
     const enforce = gate.verdict === 'block' && gate.mode === 'enforce';
     await logSafetyEvent(env, {
-      event: enforce ? 'create_blocked' : 'shadow',
+      event: enforce ? 'create_blocked' : review ? 'create_review' : 'shadow',
       via,
       host: gate.host,
       category: gate.category,
@@ -878,8 +941,8 @@ async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, l
     }
     try {
       const inserted = await env.DB.prepare(
-        `INSERT INTO links (code, owner_id, destination, created_at, creator_hash, created_via, traffic, dest_host, safety_checked_at)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+        `INSERT INTO links (code, owner_id, destination, created_at, creator_hash, created_via, traffic, dest_host, safety_checked_at, status, safety_category, safety_source)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE NOT EXISTS (SELECT 1 FROM retired_names WHERE code = ?)`
       )
         .bind(
@@ -892,6 +955,9 @@ async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, l
           traffic || 'human',
           destHost,
           checkedAt,
+          review ? 'review' : 'active',
+          review ? gate.category || null : null,
+          review ? gate.source || 'heuristic' : null,
           candidate
         )
         .run();
@@ -1190,12 +1256,22 @@ const APPEAL_COPY = { en: 'Think this is a mistake? Tell us.', vi: 'Bạn nghĩ 
 
 // Where "Think this is a mistake?" and "Report this link" lead. GitHub issues
 // is Linki's only contact path until the report form ships.
-function appealUrl() {
-  return `${REPO_URL}/issues/new?title=${encodeURIComponent('Blocked by mistake')}`;
+// The appeal and report forms (spec 3.5). An appeal carries only the host
+// that was refused, never the full address (nothing else is stored either).
+// Relative unless an origin is given (the MCP error needs a full address).
+function appealUrl(destination = '', vi = false, origin = '') {
+  let host = '';
+  try {
+    host = bareDestHost(new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(destination) ? destination : `https://${destination}`).hostname);
+  } catch {
+    host = '';
+  }
+  const query = host ? `&host=${encodeURIComponent(host)}` : '';
+  return `${origin}${vi ? '/vi' : ''}/report?type=appeal${query}`;
 }
 
-function reportUrl(code) {
-  return `${REPO_URL}/issues/new?title=${encodeURIComponent(`Report linki.ing/${code}`)}`;
+function reportUrl(code, vi = false) {
+  return `${vi ? '/vi' : ''}/report?code=${encodeURIComponent(code)}`;
 }
 
 function safetyCopyKey(kind) {
@@ -1223,8 +1299,8 @@ function safetyRefusal(kind) {
 }
 
 // An agent gets the refusal as data, so it can explain it in the user's language.
-function safetyToolError(made) {
-  const data = { ...made.safety, appeal_url: appealUrl() };
+function safetyToolError(made, origin, rawUrl = '') {
+  const data = { ...made.safety, appeal_url: appealUrl(rawUrl, false, origin) };
   return {
     resultType: 'complete',
     content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
@@ -1389,7 +1465,7 @@ async function homePage(request, env, url, state = {}, vi = false) {
   }
   // A safety refusal says why in one line, then offers the appeal path.
   const appeal = state.appeal
-    ? `\n        <p class="appeal"><a href="${esc(appealUrl())}" rel="noopener">${vi ? APPEAL_COPY.vi : APPEAL_COPY.en}</a></p>`
+    ? `\n        <p class="appeal"><a href="${esc(appealUrl(state.rawUrl || '', vi))}" rel="nofollow">${vi ? APPEAL_COPY.vi : APPEAL_COPY.en}</a></p>`
     : '';
   const error = state.error ? `<p class="error" id="create-error" role="alert">${esc(state.error)}</p>${appeal}` : '';
   // The field the mistake is in gets the error border and points at the message.
@@ -1543,7 +1619,7 @@ async function linksPage(request, env, url) {
     ${notice}
     ${
       links.length
-        ? linkList(links, url.origin, offset)
+        ? linkList(links, url.origin, offset, false, true)
         : '<div class="empty"><p>No links yet</p><a class="button primary" href="/">Create your first link</a></div>'
     }
     ${agentSection(mcp, url, apps, offset)}`;
@@ -1648,7 +1724,7 @@ async function detailPage(request, env, url, code) {
   const link = owner.isNew
     ? null
     : await env.DB.prepare(
-        'SELECT code, destination, label, status, click_count, unique_count, created_at FROM links WHERE code = ? AND owner_id = ?'
+        'SELECT code, destination, label, status, click_count, unique_count, created_at, safety_category FROM links WHERE code = ? AND owner_id = ?'
       )
         .bind(code, owner.id)
         .first();
@@ -1693,6 +1769,14 @@ async function detailPage(request, env, url, code) {
   const uniqueClicks = Number(people.uniques);
   const qrScans = Number(scans.clicks);
   const shortUrl = `${url.origin}/${link.code}`;
+  // A turned-off or under-review link never shows its destination as a link.
+  const held = link.status === 'blocked' || link.status === 'review';
+  const heldNote =
+    link.status === 'blocked'
+      ? `\n        <p class="held off">${esc(noOrphan(`Turned off. Linki turned this link off because it may lead to ${BLOCKED_WORDS_EN[categoryWord(link.safety_category)]} content. Visitors see a warning page and are not sent on.`))} <a href="/report?type=appeal&amp;code=${esc(link.code)}">Blocked by mistake?</a></p>`
+      : link.status === 'review'
+        ? `\n        <p class="held rv">${esc(noOrphan('Under review. Visitors see a "check before you continue" page until Linki has reviewed this link.'))}</p>`
+        : '';
   // The fourth stat appears only once a scan has been counted.
   const qrStat = qrScans
     ? `\n      <div class="stat t4"><span class="label">From QR scans</span><span class="num">${qrScans.toLocaleString('en-US')}</span></div>`
@@ -1712,7 +1796,9 @@ async function detailPage(request, env, url, code) {
     <div class="dtop">
       <div>
         <h1>${esc(link.label || link.code)}</h1>
-        <p class="meta dest">Goes to <a href="${esc(link.destination)}" rel="noopener noreferrer nofollow" target="_blank">${esc(truncate(link.destination, 90))}</a> · Created&nbsp;${formatDate(link.created_at + offset)}</p>
+        <p class="meta dest">Goes to ${
+          held ? `<span>${esc(truncate(link.destination, 90))}</span>` : `<a href="${esc(link.destination)}" rel="noopener noreferrer nofollow" target="_blank">${esc(truncate(link.destination, 90))}</a>`
+        } · Created&nbsp;${formatDate(link.created_at + offset)}</p>${heldNote}
       </div>
       <div class="up">
         <input class="short" type="text" readonly value="${esc(shortUrl.replace(/^https?:\/\//, ''))}" aria-label="Short link">
@@ -1753,7 +1839,7 @@ async function detailPage(request, env, url, code) {
 
 async function listLinks(env, ownerId, limit) {
   const { results } = await env.DB.prepare(
-    `SELECT l.code, l.destination, l.label, l.status, l.created_at,
+    `SELECT l.code, l.destination, l.label, l.status, l.created_at, l.safety_category, l.safety_checked_at,
             COUNT(c.id) AS click_count
      FROM links l
      LEFT JOIN clicks c ON c.code = l.code AND ${humanClicks('c')}
@@ -1772,6 +1858,13 @@ async function listLinks(env, ownerId, limit) {
 // attributes carry the words the page script shows after a click.
 const DELETE_CONFIRM_EN =
   'Delete this link? The short link will stop working and its click history will be removed. This cannot be undone.';
+// Category words, shared by the blocked page, the badges and the preview.
+const BLOCKED_WORDS_EN = { gambling: 'gambling', adult: 'adult', unsafe: 'unsafe' };
+const BLOCKED_WORDS_VI = { gambling: 'cá cược', adult: 'người lớn', unsafe: 'không an toàn' };
+function categoryWord(category) {
+  return category === 'gambling' || category === 'adult' ? category : 'unsafe';
+}
+
 const LIST_EN = {
   today: 'Today',
   day: formatDay,
@@ -1789,6 +1882,10 @@ const LIST_EN = {
   mcpTitle: 'Use your links from your AI agent.',
   mcpText: 'Paste your MCP link into Claude or Cursor, or connect this site in Claude and ChatGPT.',
   mcpHow: 'How to connect',
+  badgeOk: 'Checked',
+  badgeReview: 'Under review',
+  badgeOff: (word) => `Turned off: ${word}`,
+  words: BLOCKED_WORDS_EN,
 };
 const LIST_VI = {
   today: 'Hôm nay',
@@ -1802,6 +1899,10 @@ const LIST_VI = {
   del: 'Xóa',
   delLabel: 'Xóa',
   confirm: 'Xóa link này? Link ngắn sẽ ngừng hoạt động và lịch sử click sẽ bị xóa. Không thể hoàn tác.',
+  badgeOk: 'Đã kiểm tra',
+  badgeReview: 'Đang xem xét',
+  badgeOff: (word) => `Đã tắt: ${word}`,
+  words: BLOCKED_WORDS_VI,
   listAttrs: ' data-deleted="Đã xóa" data-delete-error="Không xóa được link này."',
   copiedAttr: ' data-copied="Đã sao chép"',
   copyMcp: 'Sao chép link MCP',
@@ -1812,7 +1913,17 @@ const LIST_VI = {
   mcpHow: 'Cách kết nối',
 };
 
-function linkList(links, origin, offset = 0, vi = false) {
+// Spec 4.2: a small safety badge per row in Your links. Checked (muted),
+// under review (amber), turned off with the reason (red). Nothing before the
+// first check.
+function safetyBadge(link, t) {
+  if (link.status === 'blocked') return ` <span class="sb off">${esc(t.badgeOff(t.words[categoryWord(link.safety_category)]))}</span>`;
+  if (link.status === 'review') return ` <span class="sb rv">${esc(t.badgeReview)}</span>`;
+  if (link.status === 'active' && link.safety_checked_at) return ` <span class="sb ok">✓ ${esc(t.badgeOk)}</span>`;
+  return '';
+}
+
+function linkList(links, origin, offset = 0, vi = false, badges = false) {
   const t = vi ? LIST_VI : LIST_EN;
   const host = origin.replace(/^https?:\/\//, '');
   const todayNum = localDay(Math.floor(Date.now() / 1000), offset);
@@ -1827,7 +1938,7 @@ function linkList(links, origin, offset = 0, vi = false) {
         <a class="rowmain" href="/links/${l.code}">
           <span class="t t${(i % 5) + 1}" aria-hidden="true">${esc(letter)}</span>
           <span class="rowtext"><span class="title">${esc(l.label || truncate(l.destination, 50))}</span>
-          <span class="chip"><span class="host">${esc(host)}</span>/${l.code}</span></span>
+          <span class="chip"><span class="host">${esc(host)}</span>/${l.code}</span>${badges ? safetyBadge(l, t) : ''}</span>
         </a>
         <span class="date">${dayNum === todayNum ? t.today : t.day(dayNum)}</span>
         <span class="count"><span class="num">${l.click_count.toLocaleString('en-US')}</span><span class="cc">${t.clicks(l.click_count)}</span></span>
@@ -1850,7 +1961,7 @@ const BLOCKED_COPY = {
     title: 'This link has been turned off.',
     text: (word) =>
       `Linki turned it off because it may lead to ${word} content. Nothing was opened. If you got it in a message from someone you don't know, don't trust it.`,
-    words: { gambling: 'gambling', adult: 'adult', unsafe: 'unsafe' },
+    words: BLOCKED_WORDS_EN,
     report: 'Report this link',
     home: 'Back to Linki',
   },
@@ -1858,7 +1969,7 @@ const BLOCKED_COPY = {
     title: 'Link này đã bị tắt.',
     text: (word) =>
       `Linki đã tắt link này vì có thể dẫn đến nội dung ${word}. Chưa có trang nào được mở. Nếu bạn nhận link này qua tin nhắn từ người lạ, đừng tin tưởng.`,
-    words: { gambling: 'cá cược', adult: 'người lớn', unsafe: 'không an toàn' },
+    words: BLOCKED_WORDS_VI,
     report: 'Báo cáo link này',
     home: 'Về Linki',
   },
@@ -1879,7 +1990,7 @@ async function blockedPage(request, env, link) {
       const t = BLOCKED_COPY[lang];
       const heading = i === 0 ? `<h1>${esc(t.title)}</h1>` : `<h2>${esc(t.title)}</h2>`;
       return `<div class="bl" lang="${lang}">${heading}<p>${esc(noOrphan(t.text(t.words[word])))}</p>
-        <p class="bla"><a href="${esc(reportUrl(link.code))}" rel="noopener nofollow">${t.report}</a><a href="${lang === 'vi' ? '/vi' : '/'}">${t.home}</a></p></div>`;
+        <p class="bla"><a href="${esc(reportUrl(link.code, lang === 'vi'))}" rel="nofollow">${t.report}</a><a href="${lang === 'vi' ? '/vi' : '/'}">${t.home}</a></p></div>`;
     })
     .join('');
   const body = `<section class="msg blocked"><p class="status">403</p>${blocks}</section>`;
@@ -1891,6 +2002,473 @@ async function blockedPage(request, env, link) {
     lang: order[0],
     review: await reviewOn(request, env),
   });
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  return response;
+}
+
+// Spec 6.3: a link under review. The host is shown as text, never as a link
+// to the destination. "Go back" is the main button. Continue is a small link
+// back to this same address with ?go=1, so the destination is only reached
+// through Linki. No automatic redirect and no click counted, either way.
+const REVIEW_COPY = {
+  en: {
+    title: 'Check before you continue.',
+    text: 'This link goes to {host}. Linki couldn\'t confirm it is safe yet.',
+    back: 'Go back',
+    go: 'Continue to {host}',
+    report: 'Report this link',
+  },
+  vi: {
+    title: 'Kiểm tra trước khi tiếp tục.',
+    text: 'Link này dẫn đến {host}. Linki chưa xác nhận được là an toàn.',
+    back: 'Quay lại',
+    go: 'Tiếp tục đến {host}',
+    report: 'Báo cáo link này',
+  },
+};
+
+function shownHost(destination) {
+  try {
+    return new URL(destination).hostname;
+  } catch {
+    return '';
+  }
+}
+
+async function reviewStep(request, env, link) {
+  const url = new URL(request.url);
+  if (url.searchParams.get('go') === '1') {
+    return new Response(null, {
+      status: 302,
+      headers: { Location: link.destination, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' },
+    });
+  }
+  const vi = prefersVietnamese(request);
+  const t = REVIEW_COPY[vi ? 'vi' : 'en'];
+  const host = esc(shownHost(link.destination));
+  const fill = (text) => esc(text).replace('{host}', `<strong>${host}</strong>`);
+  const body = `<section class="msg blocked inter">
+      <h1>${esc(t.title)}</h1>
+      <p class="it">${fill(t.text)}</p>
+      <p class="ia"><a class="button primary" href="${vi ? '/vi' : '/'}" data-back>${esc(t.back)}</a></p>
+      <p class="ig"><a href="${esc(url.pathname)}?go=1" rel="nofollow noreferrer">${esc(t.go).replace('{host}', host)}</a> · <a href="${esc(reportUrl(link.code, vi))}" rel="nofollow">${esc(t.report)}</a></p>
+    </section>`;
+  const response = await page(t.title.replace(/\.$/, ''), body, {
+    status: 200,
+    url,
+    request,
+    env,
+    lang: vi ? 'vi' : 'en',
+    review: await reviewOn(request, env),
+  });
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  return response;
+}
+
+// ---------- report a link, appeal a block (spec 3.5, 6.4) ----------
+
+// A report never turns a link off by itself. Three different networks
+// reporting one link within a day (or one report plus a weak signal, once
+// SAFETY_WEAK is 'review') put it under review. Only an admin, a list or DNS
+// blocks it. One network may send 5 reports an hour.
+const REPORT_LIMIT = 5;
+const REPORTERS_FOR_REVIEW = 3;
+const REPORT_NOTE_MAX = 500;
+const REPORT_REASONS = ['gambling', 'adult', 'phishing', 'malware', 'other', 'mistake'];
+const REPORT_COPY = {
+  en: {
+    title: 'Report a link',
+    intro: (host) => `Paste the short link (${host}/abc123), pick what's wrong and, if you like, add a note. No account or email needed. We don't turn a link off on one report, we review it.`,
+    appealTitle: 'Blocked by mistake?',
+    appealIntro:
+      "Tell us which short link or site Linki blocked. We review appeals within 2 days. If it was a mistake, the link works again, or you can create it again. No account or email needed.",
+    link: 'Short link',
+    linkAppeal: 'Short link or site',
+    reason: "What's wrong?",
+    choose: 'Choose one',
+    reasons: {
+      gambling: 'Gambling or betting',
+      adult: 'Adult content',
+      phishing: 'Phishing or scam',
+      malware: 'Malware',
+      other: 'Other',
+      mistake: 'Blocked by mistake',
+    },
+    note: 'Note (optional)',
+    send: 'Send report',
+    sendAppeal: 'Send appeal',
+    sent: 'Thanks. We review every report. One report alone never turns a link off.',
+    sentAppeal: 'Thanks. We review appeals within 2 days.',
+    noLink: (host) => `Paste a Linki short link, like ${host}/abc123.`,
+    noTarget: 'Paste the short link or the address that was blocked.',
+    noReason: "Pick what's wrong.",
+    tooMany: 'Too many reports from this network. Please try again in an hour.',
+    safety: 'How Linki keeps links safe',
+  },
+  vi: {
+    title: 'Báo cáo link',
+    intro: (host) => `Dán link rút gọn (${host}/abc123), chọn vấn đề và thêm ghi chú nếu muốn. Không cần tài khoản hay email. Một báo cáo chưa đủ để tắt link ngay, chúng tôi sẽ xem xét.`,
+    appealTitle: 'Bị chặn nhầm?',
+    appealIntro:
+      'Cho chúng tôi biết link rút gọn hoặc trang nào Linki đã chặn. Chúng tôi xem xét khiếu nại trong vòng 2 ngày. Nếu chặn nhầm, link sẽ hoạt động lại, hoặc bạn có thể tạo lại. Không cần tài khoản hay email.',
+    link: 'Link rút gọn',
+    linkAppeal: 'Link rút gọn hoặc trang web',
+    reason: 'Vấn đề là gì?',
+    choose: 'Chọn một',
+    reasons: {
+      gambling: 'Cá cược, cá độ',
+      adult: 'Nội dung người lớn',
+      phishing: 'Lừa đảo',
+      malware: 'Mã độc',
+      other: 'Khác',
+      mistake: 'Bị chặn nhầm',
+    },
+    note: 'Ghi chú (không bắt buộc)',
+    send: 'Gửi báo cáo',
+    sendAppeal: 'Gửi khiếu nại',
+    sent: 'Cảm ơn bạn. Chúng tôi xem xét mọi báo cáo. Một báo cáo không tự tắt link.',
+    sentAppeal: 'Cảm ơn bạn. Chúng tôi xem xét khiếu nại trong vòng 2 ngày.',
+    noLink: (host) => `Dán một link rút gọn của Linki, ví dụ ${host}/abc123.`,
+    noTarget: 'Dán link rút gọn hoặc địa chỉ bị chặn.',
+    noReason: 'Chọn vấn đề.',
+    tooMany: 'Quá nhiều báo cáo từ mạng này. Vui lòng thử lại sau một giờ.',
+    safety: 'Cách Linki giữ link an toàn',
+  },
+};
+
+// What a report or appeal points at: a short link's code, or (appeals only)
+// the host of a site that was refused at creation.
+function reportTarget(raw, url, appeal) {
+  const text = String(raw || '').trim();
+  if (!text || text.length > MAX_URL_LENGTH) return {};
+  const code = text.toLowerCase().replace(/\+$/, '');
+  if (new RegExp(`^${CODE}$`).test(code)) return { code };
+  let parsed;
+  try {
+    parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    return {};
+  }
+  if (isOwnHost(parsed.hostname, url.hostname)) {
+    const path = parsed.pathname.toLowerCase().replace(/\+$/, '').replace(/^\/q\//, '/');
+    const match = path.match(SHORT_RE);
+    return match && !RESERVED.has(match[1]) ? { code: match[1] } : {};
+  }
+  if (!appeal || !parsed.hostname.includes('.')) return {};
+  return { host: bareDestHost(parsed.hostname) };
+}
+
+async function reportPage(request, env, url, vi, state = {}) {
+  const t = REPORT_COPY[vi ? 'vi' : 'en'];
+  const appeal = state.appeal !== undefined ? state.appeal : url.searchParams.get('type') === 'appeal';
+  const sent = url.searchParams.get('sent');
+  const prefill =
+    state.link !== undefined
+      ? state.link
+      : url.searchParams.get('code')
+        ? `${url.host}/${url.searchParams.get('code')}`
+        : url.searchParams.get('host') || '';
+  const reason = state.reason || (appeal ? 'mistake' : '');
+  const options = REPORT_REASONS.map(
+    (key) => `<option value="${key}"${key === reason ? ' selected' : ''}>${esc(t.reasons[key])}</option>`
+  ).join('');
+  const error = state.error ? `<p class="error" id="report-error" role="alert">${esc(state.error)}</p>` : '';
+  const invalid = (field) => (state.error && state.field === field ? ' aria-invalid="true" aria-describedby="report-error"' : '');
+  const body = sent
+    ? `<section class="doc report">
+      <h1>${esc(appeal || sent === 'appeal' ? t.appealTitle : t.title)}</h1>
+      <p class="notice" role="status">${esc(noOrphan(sent === 'appeal' ? t.sentAppeal : t.sent))}</p>
+      <p><a href="${vi ? '/vi' : '/'}">${vi ? 'Về Linki' : 'Back to Linki'}</a> · <a href="${vi ? '/vi/safety' : '/safety'}">${esc(t.safety)}</a></p>
+    </section>`
+    : `<section class="doc report">
+      <h1>${esc(appeal ? t.appealTitle : t.title)}</h1>
+      <p>${esc(noOrphan(appeal ? t.appealIntro : t.intro(url.host)))}</p>
+      <form method="post" action="${vi ? '/vi/report' : '/report'}" class="rform">
+        ${appeal ? '<input type="hidden" name="type" value="appeal">' : ''}
+        <label for="rlink">${esc(appeal ? t.linkAppeal : t.link)}</label>
+        <input id="rlink" name="link" type="text" inputmode="url" autocomplete="off" required maxlength="${MAX_URL_LENGTH}" placeholder="${esc(url.host)}/abc123" value="${esc(prefill)}"${invalid('link')}>
+        <label for="rreason">${esc(t.reason)}</label>
+        <select id="rreason" name="reason" required${invalid('reason')}><option value="" disabled${reason ? '' : ' selected'}>${esc(t.choose)}</option>${options}</select>
+        <label for="rnote">${esc(t.note)}</label>
+        <textarea id="rnote" name="note" rows="3" maxlength="${REPORT_NOTE_MAX}">${esc(state.note || '')}</textarea>
+        <div class="hp" aria-hidden="true"><label for="rweb">Website</label><input id="rweb" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+        <button class="primary" type="submit">${esc(appeal ? t.sendAppeal : t.send)}</button>
+        ${error}
+      </form>
+      <p class="muted small"><a href="${vi ? '/vi/safety' : '/safety'}">${esc(t.safety)}</a></p>
+    </section>`;
+  const response = await page(appeal ? t.appealTitle : t.title, body, {
+    status: state.status || 200,
+    url,
+    request,
+    env,
+    lang: vi ? 'vi' : 'en',
+    review: await reviewOn(request, env),
+  });
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  return response;
+}
+
+async function submitReport(request, env, url, vi) {
+  const t = REPORT_COPY[vi ? 'vi' : 'en'];
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return reportPage(request, env, url, vi, { error: t.noLink(url.host), field: 'link', status: 400 });
+  }
+  const field = (name) => (typeof form.get(name) === 'string' ? form.get(name) : '');
+  const rawLink = field('link').trim();
+  const reason = field('reason');
+  const note = field('note').trim().slice(0, REPORT_NOTE_MAX);
+  const appeal = reason === 'mistake' || field('type') === 'appeal';
+  const kind = reason === 'mistake' ? 'appeal' : 'report';
+  const back = (extra) => reportPage(request, env, url, vi, { appeal, link: rawLink, reason, note, ...extra });
+  const done = () =>
+    new Response(null, { status: 303, headers: { Location: `${vi ? '/vi' : ''}/report?sent=${kind === 'appeal' ? 'appeal' : '1'}` } });
+
+  // A filled honeypot gets the thank-you page and nothing is stored.
+  if (field('website')) return done();
+  if (!REPORT_REASONS.includes(reason)) return back({ error: t.noReason, field: 'reason', status: 400 });
+  const target = reportTarget(rawLink, url, kind === 'appeal');
+  let link = null;
+  if (target.code) {
+    link = await findPublicLink(env, target.code);
+    if (!link) return back({ error: kind === 'appeal' ? t.noTarget : t.noLink(url.host), field: 'link', status: 400 });
+  } else if (!target.host) {
+    return back({ error: kind === 'appeal' ? t.noTarget : t.noLink(url.host), field: 'link', status: 400 });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const reporterHash = (await sha256(`${secret(env)}|report|${ip}`)).slice(0, 32);
+  const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM abuse_reports WHERE reporter_hash = ? AND created_at > ?')
+    .bind(reporterHash, now - 3600)
+    .first();
+  if (Number(recent.n) >= REPORT_LIMIT) return back({ error: t.tooMany, status: 429 });
+
+  const host = link ? link.dest_host || bareDestHost(shownHost(link.destination)) : target.host;
+  await env.DB.prepare(
+    `INSERT INTO abuse_reports (created_at, kind, code, host, reason, note, reporter_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(now, kind, link ? link.code : null, host || null, reason, note || null, reporterHash)
+    .run();
+  if (kind === 'report' && link) await maybeReview(env, link, host, now);
+  return done();
+}
+
+// Spec 3.5: enough independent reports move an active link to review.
+async function maybeReview(env, link, host, now) {
+  if (safetyMode(env) !== 'enforce' || link.status !== 'active' || link.safety_source === 'admin') return;
+  const row = await env.DB.prepare(
+    `SELECT COUNT(DISTINCT reporter_hash) AS n FROM abuse_reports
+     WHERE code = ? AND kind = 'report' AND created_at > ?`
+  )
+    .bind(link.code, now - 86400)
+    .first();
+  const reporters = Number(row.n);
+  const weak = env.SAFETY_WEAK === 'review' && host ? heuristics(toUnicode(host)).weak : [];
+  if (reporters < REPORTERS_FOR_REVIEW && !weak.length) return;
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE links SET status = 'review', safety_source = 'reports'
+       WHERE code = ? AND status = 'active' AND COALESCE(safety_source, '') != 'admin'`
+    ).bind(link.code),
+    safetyEventStatement(env, {
+      event: 'review_reports',
+      via: 'report',
+      code: link.code,
+      host,
+      source: 'reports',
+      detail: reporters >= REPORTERS_FOR_REVIEW ? `${reporters} reporters in 24h` : `1 report + weak ${weak.join(',')}`,
+      ts: now,
+    }),
+  ]);
+}
+
+// ---------- Safety page (spec 3.7) and link preview (spec 6.5) ----------
+
+const SAFETY_PAGE = {
+  en: {
+    title: 'How Linki keeps links safe',
+    lead: 'Linki checks every link before it is made, and checks it again at least once a week. A link that turns bad is turned off for everyone who opens it, printed QR codes included.',
+    wontTitle: "What Linki won't shorten",
+    wont: [
+      'Gambling and betting sites.',
+      'Adult sites.',
+      'Phishing and scam sites, and malware.',
+      'Other short-link services and bare IP addresses. Paste the original link instead.',
+    ],
+    howTitle: 'How it checks',
+    how: [
+      "Before a link is made, Linki checks the site's name against public blocklists, a few rules about how gambling and scam sites name themselves, and Cloudflare's family DNS filter.",
+      'Every day, Linki re-checks links that have not been checked for a week, busiest first, and turns off any that now match.',
+      'Linki never opens the page itself, and a click is never slowed down: the checks run before and after, not while someone clicks.',
+    ],
+    storeTitle: 'What Linki stores',
+    store:
+      "No accounts and no tracking of people. For a refused or turned-off link, Linki stores the site's host name, the reason and the time, never the full address of a refused attempt. A report stores the short link, the reason, your note and a hash of your network, used only to limit reports. No email address.",
+    reportTitle: 'Report or appeal',
+    report:
+      'Found a short link that leads somewhere bad? Report it. One report never turns a link off: reports from three different people put it under review, and a person decides. Blocked by mistake? Send an appeal. We review appeals within 2 days.',
+    reportLink: 'Report a link',
+    appealLink: 'Appeal a block',
+    numbersTitle: 'In numbers',
+    checked: 'links checked',
+    blocked30: (word) => `${word} links refused or turned off in the last 30 days`,
+    resolved30: 'reports and appeals resolved in the last 30 days',
+    words: { gambling: 'Gambling', adult: 'Adult', unsafe: 'Phishing, scam and malware' },
+    sourcesTitle: 'Sources',
+    sources:
+      'Domain lists from the Blocklist Project (Unlicense). DNS filtering by Cloudflare 1.1.1.3 (family) and 1.1.1.2 (security).',
+  },
+  vi: {
+    title: 'Cách Linki giữ link an toàn',
+    lead: 'Linki kiểm tra mọi link trước khi tạo và kiểm tra lại ít nhất mỗi tuần một lần. Link nào trở nên nguy hiểm sẽ bị tắt với mọi người mở nó, kể cả mã QR đã in.',
+    wontTitle: 'Linki không rút gọn',
+    wont: [
+      'Trang cá cược, cá độ.',
+      'Trang người lớn.',
+      'Trang lừa đảo và mã độc.',
+      'Link rút gọn của dịch vụ khác và địa chỉ IP. Hãy dán link gốc.',
+    ],
+    howTitle: 'Cách kiểm tra',
+    how: [
+      'Trước khi tạo link, Linki đối chiếu tên trang với các danh sách chặn công khai, một vài quy tắc về cách các trang cá cược và lừa đảo đặt tên, và bộ lọc DNS gia đình của Cloudflare.',
+      'Mỗi ngày, Linki kiểm tra lại các link chưa được kiểm tra trong một tuần, link nhiều lượt click trước, và tắt những link nay bị phát hiện.',
+      'Linki không bao giờ tự mở trang đích, và lượt click không bao giờ bị chậm lại: việc kiểm tra diễn ra trước và sau, không phải lúc ai đó bấm vào.',
+    ],
+    storeTitle: 'Linki lưu gì',
+    store:
+      'Không tài khoản, không theo dõi người dùng. Với link bị từ chối hoặc bị tắt, Linki lưu tên miền, lý do và thời gian, không bao giờ lưu địa chỉ đầy đủ của lần bị từ chối. Một báo cáo lưu link rút gọn, lý do, ghi chú của bạn và một mã băm của mạng bạn dùng, chỉ để giới hạn số báo cáo. Không có email.',
+    reportTitle: 'Báo cáo hoặc khiếu nại',
+    report:
+      'Gặp link rút gọn dẫn đến nơi xấu? Hãy báo cáo. Một báo cáo không bao giờ tự tắt link: báo cáo từ ba người khác nhau sẽ đưa link vào diện xem xét, và một người sẽ quyết định. Bị chặn nhầm? Hãy gửi khiếu nại. Chúng tôi xem xét khiếu nại trong vòng 2 ngày.',
+    reportLink: 'Báo cáo link',
+    appealLink: 'Khiếu nại bị chặn',
+    numbersTitle: 'Con số',
+    checked: 'link đã được kiểm tra',
+    blocked30: (word) => `link ${word} bị từ chối hoặc bị tắt trong 30 ngày qua`,
+    resolved30: 'báo cáo và khiếu nại đã xử lý trong 30 ngày qua',
+    words: { gambling: 'cá cược', adult: 'người lớn', unsafe: 'lừa đảo và mã độc' },
+    sourcesTitle: 'Nguồn',
+    sources:
+      'Danh sách tên miền từ Blocklist Project (Unlicense). Lọc DNS bởi Cloudflare 1.1.1.3 (gia đình) và 1.1.1.2 (bảo mật).',
+  },
+};
+
+// Live counters (D10), from safety_events and abuse_reports. Test hosts are
+// left out.
+async function safetyCounters(env) {
+  const since = Math.floor(Date.now() / 1000) - 30 * 86400;
+  const [checked, blocked, resolved] = await env.DB.batch([
+    env.DB.prepare('SELECT COUNT(*) AS n FROM links WHERE safety_checked_at IS NOT NULL'),
+    env.DB.prepare(
+      `SELECT category, COUNT(*) AS n FROM safety_events
+       WHERE ts > ? AND event IN ('create_blocked', 'rescan_blocked', 'admin_blocked') AND COALESCE(source, '') != 'sentinel'
+       GROUP BY category`
+    ).bind(since),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM abuse_reports WHERE resolved_at > ?').bind(since),
+  ]);
+  const byWord = { gambling: 0, adult: 0, unsafe: 0 };
+  for (const row of blocked.results) {
+    if (!row.category || !SAFETY_CATEGORIES.concat(['scam']).includes(row.category)) continue;
+    byWord[categoryWord(row.category)] += Number(row.n);
+  }
+  return { checked: Number(checked.results[0].n), blocked: byWord, resolved: Number(resolved.results[0].n) };
+}
+
+async function safetyPage(request, env, url, vi) {
+  const t = SAFETY_PAGE[vi ? 'vi' : 'en'];
+  const n = await safetyCounters(env);
+  const num = (value) => value.toLocaleString(vi ? 'vi-VN' : 'en-US');
+  const prefix = vi ? '/vi' : '';
+  const body = `<section class="doc safety">
+      <h1>${esc(t.title)}</h1>
+      <p class="lead">${esc(noOrphan(t.lead))}</p>
+      <h2>${esc(t.wontTitle)}</h2>
+      <ul>${t.wont.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>
+      <h2>${esc(t.howTitle)}</h2>
+      ${t.how.map((line) => `<p>${esc(noOrphan(line))}</p>`).join('\n      ')}
+      <h2>${esc(t.numbersTitle)}</h2>
+      <ul class="counts">
+        <li><strong>${num(n.checked)}</strong> ${esc(t.checked)}</li>
+        ${['gambling', 'adult', 'unsafe'].map((key) => `<li><strong>${num(n.blocked[key])}</strong> ${esc(t.blocked30(t.words[key]))}</li>`).join('\n        ')}
+        <li><strong>${num(n.resolved)}</strong> ${esc(t.resolved30)}</li>
+      </ul>
+      <h2>${esc(t.reportTitle)}</h2>
+      <p>${esc(noOrphan(t.report))}</p>
+      <p class="acts2"><a class="button secondary" href="${prefix}/report">${esc(t.reportLink)}</a> <a class="button secondary" href="${prefix}/report?type=appeal">${esc(t.appealLink)}</a></p>
+      <h2>${esc(t.storeTitle)}</h2>
+      <p>${esc(noOrphan(t.store))}</p>
+      <h2>${esc(t.sourcesTitle)}</h2>
+      <p>${esc(noOrphan(t.sources))}</p>
+    </section>`;
+  return page(t.title, body, { url, request, env, lang: vi ? 'vi' : 'en', review: await reviewOn(request, env) });
+}
+
+const PREVIEW_COPY = {
+  en: {
+    goes: (short, host) => `${short} goes to ${host}.`,
+    checked: (date) => `Checked on ${date}: no known threats.`,
+    unchecked: 'Not checked yet.',
+    review: "Under review: Linki couldn't confirm it is safe yet.",
+    off: (short) => `${short} has been turned off.`,
+    offText: (word) => `Linki turned it off because it may lead to ${word} content.`,
+    open: 'Open the link',
+    report: 'Report',
+    words: BLOCKED_WORDS_EN,
+    date: (ts) => formatDate(ts).replace(/ /g, ' '),
+  },
+  vi: {
+    goes: (short, host) => `${short} dẫn đến ${host}.`,
+    checked: (date) => `Đã kiểm tra ngày ${date}: chưa phát hiện mối nguy.`,
+    unchecked: 'Chưa được kiểm tra.',
+    review: 'Đang xem xét: Linki chưa xác nhận được là an toàn.',
+    off: (short) => `${short} đã bị tắt.`,
+    offText: (word) => `Linki đã tắt link này vì có thể dẫn đến nội dung ${word}.`,
+    open: 'Mở link',
+    report: 'Báo cáo',
+    words: BLOCKED_WORDS_VI,
+    date: (ts) => {
+      const d = new Date(ts * 1000);
+      return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+    },
+  },
+};
+
+// linki.ing/<code>+ : where a short link goes, before anyone clicks. A
+// turned-off link does not show its host. Never counted as a click.
+async function previewPage(request, env, url, code) {
+  const link = await findPublicLink(env, code);
+  if (!link) return await messagePage(request, env, 404, 'Link not found', 'This short link does not exist.');
+  const vi = prefersVietnamese(request);
+  const t = PREVIEW_COPY[vi ? 'vi' : 'en'];
+  const short = `${url.host}/${link.code}`;
+  const report = `<a href="${esc(reportUrl(link.code, vi))}" rel="nofollow">${esc(t.report)}</a>`;
+  let body;
+  if (link.status === 'blocked') {
+    body = `<section class="msg blocked inter preview">
+      <h1>${esc(t.off(short))}</h1>
+      <p class="it">${esc(noOrphan(t.offText(t.words[categoryWord(link.safety_category)])))}</p>
+      <p class="ig">${report}</p>
+    </section>`;
+  } else {
+    const host = esc(shownHost(link.destination));
+    const state =
+      link.status === 'review' ? t.review : link.safety_checked_at ? t.checked(t.date(link.safety_checked_at)) : t.unchecked;
+    body = `<section class="msg blocked inter preview">
+      <h1>${esc(t.goes(short, '\u0000')).replace('\u0000', `<strong>${host}</strong>`)}</h1>
+      <p class="it">${esc(state)}</p>
+      <p class="ia"><a class="button primary" href="/${esc(link.code)}" rel="nofollow">${esc(t.open)}</a></p>
+      <p class="ig">${report}</p>
+    </section>`;
+  }
+  const response = await page(short, body, { url, request, env, lang: vi ? 'vi' : 'en', review: await reviewOn(request, env) });
   response.headers.set('X-Robots-Tag', 'noindex, nofollow');
   response.headers.set('Referrer-Policy', 'no-referrer');
   return response;
@@ -1981,12 +2559,25 @@ const SEO = {
       'Connect Linki to Claude, ChatGPT or Cursor to create short links and read click counts. No account needed.',
     locale: 'en_US',
   },
+  '/safety': {
+    description:
+      "How Linki keeps short links safe: no gambling, adult, phishing or malware links, a re-check every week, and a report button that works.",
+    hreflang: ['/safety', '/vi/safety'],
+    locale: 'en_US',
+  },
+  '/vi/safety': {
+    description:
+      'Cách Linki giữ link rút gọn an toàn: không link cá cược, người lớn, lừa đảo hay mã độc, kiểm tra lại mỗi tuần, và nút báo cáo thật sự hoạt động.',
+    hreflang: ['/safety', '/vi/safety'],
+    locale: 'vi_VN',
+    lang: 'vi',
+  },
 };
 
-function hreflangTags(origin) {
-  return `<link rel="alternate" hreflang="en" href="${attr(origin)}/">
-<link rel="alternate" hreflang="vi" href="${attr(origin)}/vi">
-<link rel="alternate" hreflang="x-default" href="${attr(origin)}/">`;
+function hreflangTags(origin, [en, vi] = ['/', '/vi']) {
+  return `<link rel="alternate" hreflang="en" href="${attr(origin)}${en}">
+<link rel="alternate" hreflang="vi" href="${attr(origin)}${vi}">
+<link rel="alternate" hreflang="x-default" href="${attr(origin)}${en}">`;
 }
 
 function seoHead(title, url, { index = false, jsonLd = '' } = {}) {
@@ -2000,7 +2591,7 @@ function seoHead(title, url, { index = false, jsonLd = '' } = {}) {
   const own = seo
     ? `<meta name="description" content="${attr(description)}">\n<link rel="canonical" href="${attr(pageUrl)}">\n`
     : '';
-  const alternates = seo && seo.hreflang ? `${hreflangTags(origin)}\n` : '';
+  const alternates = seo && seo.hreflang ? `${hreflangTags(origin, Array.isArray(seo.hreflang) ? seo.hreflang : undefined)}\n` : '';
   const locale = seo ? seo.locale : 'en_US';
   return `${robots}${own}${alternates}<meta property="og:type" content="website">
 <meta property="og:site_name" content="Linki">
@@ -2038,10 +2629,21 @@ function contentSecurityPolicy(nonce, formAction = '') {
   ].join('; ');
 }
 
-function siteFooter(path) {
-  let links = '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/support">Support</a>';
-  if (path === '/') links += '<a href="/faq">FAQ</a><a href="/vi">Tiếng Việt</a>';
-  else if (path === '/vi') links += '<a href="/">English</a>';
+// Pages that exist in both languages: the footer links to the other one.
+const LANG_PAIRS = { '/': '/vi', '/safety': '/vi/safety', '/report': '/vi/report' };
+const LANG_PAIRS_VI = Object.fromEntries(Object.entries(LANG_PAIRS).map(([en, vi]) => [vi, en]));
+
+function siteFooter(path, lang = 'en') {
+  if (lang === 'vi') {
+    let links =
+      '<a href="/docs/mcp">Kết nối agent</a><a href="/privacy">Quyền riêng tư</a><a href="/support">Hỗ trợ</a><a href="/vi/safety">An toàn</a><a href="/vi/report">Báo cáo link</a>';
+    if (LANG_PAIRS_VI[path]) links += `<a href="${LANG_PAIRS_VI[path]}">English</a>`;
+    return `<footer class="sitefoot">${links}</footer>`;
+  }
+  let links =
+    '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/support">Support</a><a href="/safety">Safety</a><a href="/report">Report a link</a>';
+  if (path === '/') links += '<a href="/faq">FAQ</a>';
+  if (LANG_PAIRS[path]) links += `<a href="${LANG_PAIRS[path]}">Tiếng Việt</a>`;
   return `<footer class="sitefoot">${links}</footer>`;
 }
 
@@ -2074,7 +2676,7 @@ ${gaHead(linkCreated, nonce, traffic)}<link rel="preconnect" href="https://fonts
 <body${bodyClasses ? ` class="${bodyClasses}"` : ''}>
 <header><a class="brand" href="/">${LOGO_SVG.replace('<svg ', '<svg aria-hidden="true" ')}Linki</a><nav><a class="pill" href="/links"${url && url.pathname.startsWith('/links') ? ' aria-current="page"' : ''}>${linksNav}</a></nav></header>
 <main class="${esc(mainClass)}">${body}</main>
-${siteFooter(path)}
+${siteFooter(path, lang)}
 ${extraScript ? `<script nonce="${nonce}">${extraScript}</script>\n` : ''}<script nonce="${nonce}">${JS}</script>
 ${review ? `<script nonce="${nonce}">${REVIEW_JS}</script>\n` : ''}</body>
 </html>`;
@@ -2738,7 +3340,7 @@ async function createFromAgent(request, env, url, ownerId, args) {
     return toolError('name must be text.');
   }
   const tracking = await resolveTracking(env, ownerId, args, url.hostname);
-  if (tracking.error) return tracking.safety ? safetyToolError(tracking) : toolError(tracking.error);
+  if (tracking.error) return tracking.safety ? safetyToolError(tracking, url.origin, args.url.trim()) : toolError(tracking.error);
   const limit = CREATE_LIMITS.mcp;
   const made = await makeLink(env, {
     ownerId,
@@ -2751,7 +3353,7 @@ async function createFromAgent(request, env, url, ownerId, args) {
     via: 'mcp',
     traffic: classifyTraffic(request, env),
   });
-  if (made.safety) return safetyToolError(made);
+  if (made.safety) return safetyToolError(made, url.origin, args.url.trim());
   if (made.error) {
     const rule = ` A connector can create ${limit.hour} links an hour and ${limit.day} a day.`;
     return toolError(made.status === 429 ? made.error + rule : made.error);
@@ -4364,7 +4966,10 @@ async function privacyPage(request, env, url) {
       <p>Each link also stores a hash used only to enforce how many new links one network, or one connector, can create. On the website that hash is of the network address. Through an app it is of the connector. The raw network address is not stored.</p>
       <h2>Safety checks</h2>
       <p>Before Linki makes a link, it checks the destination's host name against lists bundled with Linki and a few rules about how gambling and scam sites name themselves. For a host name it does not already know, it asks Cloudflare's family and security DNS resolvers (1.1.1.3 and 1.1.1.2) whether they filter that name. Only the host name is sent, never the full link, and Linki never opens the destination page. Links are checked again about once a week.</p>
-      <p>When Linki refuses a link, it stores the host name, the reason, the time, and the same creation hash as above, so repeated attempts can be slowed down. It does not store the full link of a refused attempt. A link Linki turns off later keeps its row; it stops redirecting.</p>
+      <p>When Linki refuses a link, it stores the host name, the reason, the time, and the same creation hash as above, so repeated attempts can be slowed down. It does not store the full link of a refused attempt. A link Linki turns off later keeps its row; it stops redirecting. A link under review shows a "check before you continue" page first.</p>
+      <p>Once a day, Linki also asks the same resolvers about its own domain, so it notices if one of its links gets the whole site filtered.</p>
+      <h2>Reports and appeals</h2>
+      <p>The <a href="/report">report form</a> needs no account and no email. A report or appeal stores the short link (or, for an appeal of a refused link, only the host name), the reason, your note if you write one, the time, and a hash of your network address. The hash is used only to allow 5 reports an hour per network and to count how many different people reported a link. The raw address is not stored. There is no reply by email: the outcome shows on the link itself. See <a href="/safety">Safety</a> for how reports are handled.</p>
       <h2>This browser</h2>
       <p>The first time you create a link, or the first time you approve an app, Linki sets an HttpOnly cookie named owner. The value is a random id. It is how this browser finds its links. Clearing the cookie, or using another browser, hides the list. There is no sign-in that can bring it back.</p>
       <p>A second cookie, mcp, holds this browser's connector link so the page can show it again. The database stores only a SHA-256 hash of that token.</p>
@@ -4422,7 +5027,7 @@ async function mcpDocsPage(request, env, url) {
         <li><code>link_report</code> is daily clicks for one link. The default is 30 days.</li>
         <li><code>clicks_summary</code> is totals across your links. The default is 7 days.</li>
         <li><code>list_links</code>, <code>link_report</code>, and <code>clicks_summary</code> include <code>qr_scans</code> (people-only). Clicks already include QR scans.</li>
-        <li><code>create_link</code> makes a public short link. The agent should ask, in one question, whether you want click tracking before it adds tags. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. It also returns <code>qr_png_url</code> and <code>qr_svg_url</code>. Linki refuses gambling, adult, phishing, scam and malware destinations, bare IP addresses and other short-link services. A refusal comes back as <code>blocked_destination</code> with a category and the reason in English and Vietnamese, so the agent can tell you why.</li>
+        <li><code>create_link</code> makes a public short link. The agent should ask, in one question, whether you want click tracking before it adds tags. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. It also returns <code>qr_png_url</code> and <code>qr_svg_url</code>. Linki refuses gambling, adult, phishing, scam and malware destinations, bare IP addresses and other short-link services. A refusal comes back as <code>blocked_destination</code> with a category, the reason in English and Vietnamese, and an <code>appeal_url</code>, so the agent can tell you why and where to appeal. See <a href="/safety">Safety</a>.</li>
         <li><code>get_qr_code</code> returns the scan URL and QR image URLs for a public short link.</li>
         <li><code>save_campaign</code>, <code>list_campaigns</code>, and <code>get_campaign</code> store and read named tracking tags for this browser. Nothing is deleted.</li>
       </ul>
@@ -5310,7 +5915,342 @@ async function callReviewTool(env, origin, params) {
 }
 
 
+// ---------- admin MCP (spec 3.6) ----------
+
+// POST /mcp-admin/<ADMIN_KEY>. ADMIN_KEY is a Worker secret. Unset, or a wrong
+// key, and the route is a plain 404 like any unknown path. Never log the key.
+// Nothing here deletes a row: blocking and allowing change a status, and
+// every decision is written to safety_events.
+const SAFETY_CATEGORIES = ['gambling', 'adult', 'phishing', 'malware', 'unsafe'];
+const ADMIN_NOTE_MAX = 500;
+const ADMIN_ABOUT =
+  "Linki's safety desk: the queue of reports and appeals, one link's safety record, and the switches that turn a link or a whole domain off or back on. Nothing here deletes data. Blocking changes a status and is logged; unblocking reverses it. Clear-cut gambling, adult and phishing in the queue may be blocked within 24 hours; anything ambiguous goes to Kiet.";
+
+function adminEnabled(env) {
+  return typeof env.ADMIN_KEY === 'string' && env.ADMIN_KEY.length > 0;
+}
+
+const ADMIN_MCP_TOOLS = [
+  {
+    name: 'safety_queue',
+    title: 'Safety queue',
+    description: 'Reports and appeals, newest first, with the link, its host, its status and category, and how many reports it has. status defaults to open; use all for every row.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['open', 'blocked', 'dismissed', 'allowed', 'all'] },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+    },
+    annotations: { title: 'Safety queue', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'safety_link',
+    title: 'Safety record of a link',
+    description: "One short link's status, destination, host, category, source, last check, click total, reports and safety events.",
+    inputSchema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+    annotations: { title: 'Safety record of a link', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'block_link',
+    title: 'Turn a link off',
+    description: "Turn one short link off: its visitors see the blocked page. Its open reports are marked blocked and its open appeals dismissed. Reversible with unblock_link. Nothing is deleted.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string' },
+        category: { type: 'string', enum: SAFETY_CATEGORIES },
+        note: { type: 'string', maxLength: ADMIN_NOTE_MAX },
+      },
+      required: ['code', 'category'],
+    },
+    annotations: { title: 'Turn a link off', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'unblock_link',
+    title: 'Turn a link back on',
+    description: 'Turn one short link back on (also clears "under review"), or keep an active link on and close its open reports. Open reports are dismissed and open appeals allowed. The daily re-check leaves it alone afterwards.',
+    inputSchema: {
+      type: 'object',
+      properties: { code: { type: 'string' }, note: { type: 'string', maxLength: ADMIN_NOTE_MAX } },
+      required: ['code'],
+    },
+    annotations: { title: 'Turn a link back on', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'block_domain',
+    title: 'Block a domain',
+    description: 'Refuse new links to a host and its subdomains, and turn off every existing link that goes there. Stored in safety_domains (updated, never deleted). Reverse with allow_domain.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        host: { type: 'string', description: 'For example example.com. Subdomains are included.' },
+        category: { type: 'string', enum: SAFETY_CATEGORIES },
+        note: { type: 'string', maxLength: ADMIN_NOTE_MAX },
+      },
+      required: ['host', 'category'],
+    },
+    annotations: { title: 'Block a domain', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'allow_domain',
+    title: 'Allow a domain',
+    description: 'Allow a host and its subdomains even if a bundled list or DNS flags it (fixes a false positive), and turn back on every link to it that was blocked or under review.',
+    inputSchema: {
+      type: 'object',
+      properties: { host: { type: 'string' }, note: { type: 'string', maxLength: ADMIN_NOTE_MAX } },
+      required: ['host'],
+    },
+    annotations: { title: 'Allow a domain', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'safety_stats',
+    title: 'Safety stats',
+    description: 'Totals for the last N days (default 30): refusals and blocks by category and source, reports and appeals by status, and the median time to resolve one. Test hosts (*.safetytest.example) are left out.',
+    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 400 } } },
+    annotations: { title: 'Safety stats', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+];
+
+async function adminMcpEndpoint(request, env, url) {
+  if (!adminEnabled(env) || !(await keysMatch(decodeKey(url.pathname.slice('/mcp-admin/'.length)), env.ADMIN_KEY))) {
+    return await messagePage(request, env, 404, 'Page not found', 'There is nothing at this address.');
+  }
+  const cors = mcpCors(request);
+  if (request.method === 'OPTIONS') {
+    const headers = new Headers(cors);
+    return stampReviewMcp(new Response(null, { status: 204, headers }));
+  }
+  if (request.method !== 'POST') {
+    return stampReviewMcp(mcpJson({ error: 'Method not allowed' }, 405, cors, { Allow: 'POST' }));
+  }
+  try {
+    const parsed = await readRpcRequest(request, cors);
+    if (parsed.response) return stampReviewMcp(parsed.response);
+    const { msg, id } = parsed;
+    if (msg.method === 'initialize') {
+      return stampReviewMcp(
+        rpcResult(id, {
+          protocolVersion: negotiateProtocol(msg.params),
+          capabilities: { tools: {} },
+          serverInfo: { name: 'Linki Safety Admin', title: 'Linki Safety Admin', version: '0.1.0', websiteUrl: url.origin, icons: serverIcons(url.origin) },
+          instructions: ADMIN_ABOUT,
+        }, cors)
+      );
+    }
+    if (msg.method === 'ping') return stampReviewMcp(rpcResult(id, {}, cors));
+    if (msg.method === 'tools/list') return stampReviewMcp(rpcResult(id, { tools: ADMIN_MCP_TOOLS }, cors));
+    if (msg.method === 'tools/call') {
+      const result = await callAdminTool(env, url, msg.params);
+      if (result.rpcError) return stampReviewMcp(rpcError(id, result.rpcError.code, result.rpcError.message, cors));
+      return stampReviewMcp(rpcResult(id, result, cors));
+    }
+    return stampReviewMcp(rpcError(id, -32601, 'Method not found', cors));
+  } catch (err) {
+    console.error(err);
+    return stampReviewMcp(rpcError(null, -32603, 'Linki could not complete that request. Please try again in a moment.', cors, 500));
+  }
+}
+
+function isoTime(ts) {
+  return ts ? new Date(ts * 1000).toISOString() : null;
+}
+
+function adminCode(value) {
+  const code = typeof value === 'string' ? value.trim().toLowerCase().replace(/^https?:\/\/[^/]+\//, '').replace(/\+$/, '') : '';
+  return new RegExp(`^${CODE}$`).test(code) ? code : '';
+}
+
+function adminHost(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 253) return '';
+  try {
+    const host = bareDestHost(new URL(`https://${value.trim().replace(/^https?:\/\//i, '').split('/')[0]}`).hostname);
+    return host.includes('.') ? host : '';
+  } catch {
+    return '';
+  }
+}
+
+function adminNote(value) {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, ADMIN_NOTE_MAX) : null;
+}
+
+// dest_host is the host or one of its subdomains. No LIKE, so '_' in a host
+// is not a wildcard.
+const HOST_MATCH = "(dest_host = ? OR (length(dest_host) > length(?) AND substr(dest_host, -length(?) - 1) = '.' || ?))";
+const hostBinds = (host) => [host, host, host, host];
+
+async function callAdminTool(env, url, params) {
+  const call = readToolCall(params);
+  if (call.rpcError) return call;
+  const args = call.args || {};
+  const now = Math.floor(Date.now() / 1000);
+
+  if (call.name === 'safety_queue') {
+    const status = args.status === undefined ? 'open' : args.status;
+    if (!['open', 'blocked', 'dismissed', 'allowed', 'all'].includes(status)) return toolError('status must be open, blocked, dismissed, allowed or all.');
+    const limit = Number.isInteger(args.limit) ? Math.min(100, Math.max(1, args.limit)) : 20;
+    const { results } = await env.DB.prepare(
+      `SELECT r.id, r.created_at, r.kind, r.code, r.host, r.reason, r.note, r.status, r.resolved_at, r.resolution_note,
+              l.status AS link_status, l.safety_category, l.safety_source,
+              (SELECT COUNT(*) FROM abuse_reports x WHERE r.code IS NOT NULL AND x.code = r.code AND x.kind = 'report') AS reports_for_link
+       FROM abuse_reports r LEFT JOIN links l ON l.code = r.code
+       WHERE ? = 'all' OR r.status = ?
+       ORDER BY r.created_at DESC, r.id DESC LIMIT ?`
+    )
+      .bind(status, status, limit)
+      .all();
+    return toolText({
+      status,
+      items: results.map((r) => ({
+        id: r.id,
+        created_at: isoTime(r.created_at),
+        kind: r.kind,
+        short_url: r.code ? `${url.origin}/${r.code}` : null,
+        code: r.code,
+        host: r.host,
+        reason: r.reason,
+        note: r.note,
+        status: r.status,
+        link_status: r.link_status || null,
+        category: r.safety_category || null,
+        source: r.safety_source || null,
+        reports_for_link: r.reports_for_link,
+        resolved_at: isoTime(r.resolved_at),
+        resolution_note: r.resolution_note,
+      })),
+    });
+  }
+
+  if (call.name === 'safety_link') {
+    const code = adminCode(args.code);
+    const link = code && (await findPublicLink(env, code));
+    if (!link) return toolError('Link not found.');
+    const extra = await env.DB.prepare('SELECT click_count, created_at, created_via FROM links WHERE code = ?').bind(link.code).first();
+    const [reports, events] = await env.DB.batch([
+      env.DB.prepare('SELECT id, created_at, kind, reason, note, status FROM abuse_reports WHERE code = ? ORDER BY created_at DESC LIMIT 20').bind(link.code),
+      env.DB.prepare('SELECT ts, event, via, host, category, source, detail FROM safety_events WHERE code = ? ORDER BY ts DESC, id DESC LIMIT 20').bind(link.code),
+    ]);
+    return toolText({
+      code: link.code,
+      short_url: `${url.origin}/${link.code}`,
+      status: link.status,
+      destination: link.destination,
+      host: link.dest_host,
+      category: link.safety_category || null,
+      source: link.safety_source || null,
+      checked_at: isoTime(link.safety_checked_at),
+      click_count: extra.click_count,
+      created_at: isoTime(extra.created_at),
+      created_via: extra.created_via,
+      reports: reports.results.map((r) => ({ ...r, created_at: isoTime(r.created_at) })),
+      events: events.results.map((e) => ({ ...e, ts: isoTime(e.ts) })),
+    });
+  }
+
+  if (call.name === 'block_link' || call.name === 'unblock_link') {
+    const block = call.name === 'block_link';
+    const code = adminCode(args.code);
+    const link = code && (await findPublicLink(env, code));
+    if (!link) return toolError('Link not found.');
+    if (block && !SAFETY_CATEGORIES.includes(args.category)) return toolError(`category must be one of ${SAFETY_CATEGORIES.join(', ')}.`);
+    const note = adminNote(args.note);
+    await env.DB.batch([
+      block
+        ? env.DB.prepare("UPDATE links SET status = 'blocked', safety_category = ?, safety_source = 'admin', safety_checked_at = ? WHERE code = ?").bind(args.category, now, link.code)
+        : env.DB.prepare("UPDATE links SET status = 'active', safety_category = NULL, safety_source = 'admin', safety_checked_at = ? WHERE code = ?").bind(now, link.code),
+      env.DB.prepare(
+        `UPDATE abuse_reports SET status = CASE WHEN kind = 'report' THEN ? ELSE ? END, resolved_at = ?, resolution_note = ?
+         WHERE code = ? AND status = 'open'`
+      ).bind(block ? 'blocked' : 'dismissed', block ? 'dismissed' : 'allowed', now, note, link.code),
+      safetyEventStatement(env, {
+        event: block ? 'admin_blocked' : 'admin_unblocked',
+        via: 'admin',
+        code: link.code,
+        host: link.dest_host,
+        category: block ? args.category : null,
+        source: 'admin',
+        detail: note,
+        ts: now,
+      }),
+    ]);
+    const after = await findPublicLink(env, link.code);
+    return toolText({ code: link.code, status: after.status, category: after.safety_category || null, source: after.safety_source });
+  }
+
+  if (call.name === 'block_domain' || call.name === 'allow_domain') {
+    const block = call.name === 'block_domain';
+    const host = adminHost(args.host);
+    if (!host) return toolError('host must be a domain name, for example example.com.');
+    if (block && !SAFETY_CATEGORIES.includes(args.category)) return toolError(`category must be one of ${SAFETY_CATEGORIES.join(', ')}.`);
+    const note = adminNote(args.note);
+    const category = block ? args.category : null;
+    const [, changed] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO safety_domains (host, verdict, category, source, note, created_at, updated_at)
+         VALUES (?, ?, ?, 'admin', ?, ?, ?)
+         ON CONFLICT(host) DO UPDATE SET verdict = excluded.verdict, category = excluded.category,
+           source = excluded.source, note = excluded.note, updated_at = excluded.updated_at`
+      ).bind(host, block ? 'block' : 'allow', category, note, now, now),
+      block
+        ? env.DB.prepare(
+            `UPDATE links SET status = 'blocked', safety_category = ?, safety_source = 'admin', safety_checked_at = ?
+             WHERE ${HOST_MATCH} AND status != 'blocked'`
+          ).bind(category, now, ...hostBinds(host))
+        : env.DB.prepare(
+            `UPDATE links SET status = 'active', safety_category = NULL, safety_source = 'admin', safety_checked_at = ?
+             WHERE ${HOST_MATCH} AND status IN ('blocked', 'review')`
+          ).bind(now, ...hostBinds(host)),
+      env.DB.prepare(
+        `UPDATE abuse_reports SET status = CASE WHEN kind = 'report' THEN ? ELSE ? END, resolved_at = ?, resolution_note = ?
+         WHERE status = 'open' AND (${HOST_MATCH.replaceAll('dest_host', 'host')})`
+      ).bind(block ? 'blocked' : 'dismissed', block ? 'dismissed' : 'allowed', now, note, ...hostBinds(host)),
+      safetyEventStatement(env, {
+        event: block ? 'domain_blocked' : 'domain_allowed',
+        via: 'admin',
+        host,
+        category,
+        source: 'admin',
+        detail: note,
+        ts: now,
+      }),
+    ]);
+    return toolText({ host, verdict: block ? 'block' : 'allow', category, links_changed: changed.meta.changes });
+  }
+
+  if (call.name === 'safety_stats') {
+    const days = Number.isInteger(args.days) ? Math.min(400, Math.max(1, args.days)) : 30;
+    const since = now - days * 86400;
+    const [events, reports, resolved, links] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT event, COALESCE(category, '') AS category, COALESCE(source, '') AS source, COUNT(*) AS n
+         FROM safety_events WHERE ts > ? AND COALESCE(source, '') != 'sentinel'
+         GROUP BY event, category, source ORDER BY n DESC`
+      ).bind(since),
+      env.DB.prepare('SELECT kind, status, COUNT(*) AS n FROM abuse_reports WHERE created_at > ? GROUP BY kind, status').bind(since),
+      env.DB.prepare('SELECT resolved_at - created_at AS secs FROM abuse_reports WHERE resolved_at IS NOT NULL AND created_at > ? ORDER BY secs LIMIT 1000').bind(since),
+      env.DB.prepare('SELECT status, COUNT(*) AS n FROM links GROUP BY status'),
+    ]);
+    const secs = resolved.results.map((r) => Number(r.secs));
+    const median = secs.length ? (secs.length % 2 ? secs[(secs.length - 1) / 2] : (secs[secs.length / 2 - 1] + secs[secs.length / 2]) / 2) : null;
+    return toolText({
+      days,
+      events: events.results,
+      reports: reports.results,
+      median_hours_to_resolve: median === null ? null : Math.round((median / 3600) * 10) / 10,
+      links_by_status: links.results,
+    });
+  }
+
+  return { rpcError: { code: -32602, message: 'Unknown tool' } };
+}
+
 const JS = `
+// "Go back" on the check-before-you-continue page goes back when there is a page to go back to.
+document.addEventListener('click', function (e) {
+  var back = e.target.closest && e.target.closest('[data-back]');
+  if (back && window.history.length > 1) { e.preventDefault(); window.history.back(); }
+});
 // Home hero motion. All of it is decorative and is skipped under prefers-reduced-motion.
 (function () {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -6475,6 +7415,36 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .blocked .bl p{margin-top:8px;color:var(--muted)}
 .blocked .bla{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;margin-top:14px;font-size:14px}
 .blocked .bla a{color:var(--ink)}
+.inter h1{margin-top:0;font-size:26px}
+.inter .it{margin-top:10px;font-size:17px;color:var(--muted)}
+.inter .it strong{color:var(--ink);overflow-wrap:anywhere}
+.inter .ia{margin-top:22px}
+.inter .ig{margin-top:18px;font-size:13px;color:var(--muted)}
+.inter .ig a{color:var(--muted)}
+.rform{display:grid;gap:6px;margin-top:18px;max-width:520px}
+.rform label{margin-top:10px;font-size:14px;font-weight:600}
+.rform input,.rform select,.rform textarea{width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:14px;background:var(--surface);font:16px/1.4 var(--ui);color:var(--ink)}
+.rform textarea{resize:vertical}
+.rform [aria-invalid="true"]{border-color:var(--danger)}
+.rform button{margin-top:14px;justify-self:start}
+.hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
+.sb{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;font:600 11px/1.6 var(--ui);white-space:nowrap;vertical-align:1px}
+.sb.ok{color:var(--muted);background:var(--paper)}
+.sb.rv{color:#7a5200;background:#fdf1d4}
+.sb.off{color:#fff;background:var(--danger)}
+.held{margin-top:10px;padding:10px 14px;border-radius:12px;font-size:14px}
+.held.off{color:var(--danger);background:#fdecea}
+.held.rv{color:#7a5200;background:#fdf1d4}
+.held a{color:inherit}
+.safety .lead{font-size:17px}
+.safety ul{margin:8px 0 0 20px}
+.safety li{margin-top:4px}
+.safety .counts{list-style:none;margin-left:0}
+.safety .counts li{display:grid;grid-template-columns:minmax(3ch,auto) 1fr;gap:10px;align-items:baseline}
+.safety .counts strong{font:800 20px/1.2 var(--display);color:var(--ink)}
+.safety .acts2{display:flex;flex-wrap:wrap;gap:10px}
+.preview h1{overflow-wrap:anywhere}
+.report .small{margin-top:18px;font-size:13px}
 
 @media (prefers-reduced-motion:no-preference){
   button,.button{transition:transform 120ms ease-out}

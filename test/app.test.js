@@ -481,6 +481,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /support?',
       'Allow: /docs/mcp$',
       'Allow: /docs/mcp?',
+      'Allow: /safety$',
+      'Allow: /safety?',
+      'Allow: /vi/safety$',
+      'Allow: /vi/safety?',
       'Disallow: /',
       '',
       '# AI answer engines and AI search crawlers: same public pages',
@@ -511,6 +515,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /support?',
       'Allow: /docs/mcp$',
       'Allow: /docs/mcp?',
+      'Allow: /safety$',
+      'Allow: /safety?',
+      'Allow: /vi/safety$',
+      'Allow: /vi/safety?',
       'Disallow: /',
       '',
       'Sitemap: https://linki.ing/sitemap.xml',
@@ -541,6 +549,9 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Disallow: /mcp-review$',
       'Disallow: /mcp-review?',
       'Disallow: /mcp-review/',
+      'Disallow: /mcp-admin$',
+      'Disallow: /mcp-admin?',
+      'Disallow: /mcp-admin/',
       'Disallow: /create$',
       'Disallow: /create?',
       'Disallow: /review$',
@@ -1002,8 +1013,11 @@ test('llms.txt and sitemap.xml list the public pages and not a comparison', asyn
     'https://linki.ing/docs/mcp',
     'https://linki.ing/privacy',
     'https://linki.ing/support',
+    'https://linki.ing/safety',
+    'https://linki.ing/vi/safety',
   ]);
-  assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 6);
+  assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 12);
+  assert.match(text, /https:\/\/linki\.ing\/safety/);
   assert.doesNotMatch(xml, /vs\/bitly/);
 });
 
@@ -4306,7 +4320,8 @@ test('A1: every bad sentinel is refused with 422 and its reason, and nothing is 
     assert.equal(res.status, 422, name);
     const html = htmlText(await res.text());
     assert.ok(html.includes(copy), name);
-    assert.match(html, /<p class="appeal"><a href="https:\/\/github\.com\/kiethuynhvn333\/linki\/issues\/new\?title=Blocked%20by%20mistake" rel="noopener">Think this is a mistake\? Tell us\.<\/a><\/p>/);
+    // The appeal link carries the refused host only, never the full address.
+    assert.ok(html.includes(`<p class="appeal"><a href="/report?type=appeal&host=${name}.safetytest.example" rel="nofollow">Think this is a mistake? Tell us.</a></p>`), name);
     assert.match(html, /id="url"[^>]*aria-invalid="true"/);
     assert.equal(res.headers.get('Location'), null);
   }
@@ -4380,7 +4395,7 @@ test('A3: the connector refuses with a structured error an agent can explain', a
     category: 'gambling',
     message: SAFETY_EN.gambling,
     message_vi: 'Linki không tạo link rút gọn cho các trang cá cược, cá độ hay đánh bạc trực tuyến. Tại Việt Nam, đánh bạc trực tuyến là bất hợp pháp.',
-    appeal_url: 'https://github.com/kiethuynhvn333/linki/issues/new?title=Blocked%20by%20mistake',
+    appeal_url: `${ORIGIN}/report?type=appeal&host=gambling.safetytest.example`,
   });
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
   // The UTM path checks the destination first, and refuses the same way.
@@ -4505,10 +4520,10 @@ test('A8: a turned-off link shows the blocked page, no destination, no QR and no
   assert.match(viHtml, /nội dung không an toàn/);
   assert.match(viHtml, /may lead to unsafe content/);
   // Any other non-active status keeps the old 410, still with no Location.
-  await db.prepare("UPDATE links SET status = 'review' WHERE code = ?").bind(code).run();
-  const review = await request(`/${code}`);
-  assert.equal(review.status, 410);
-  assert.equal(review.headers.get('Location'), null);
+  await db.prepare("UPDATE links SET status = 'off' WHERE code = ?").bind(code).run();
+  const other = await request(`/${code}`);
+  assert.equal(other.status, 410);
+  assert.equal(other.headers.get('Location'), null);
 });
 
 test('the blocked page sends the same security policy as every page', async () => {
@@ -4735,4 +4750,380 @@ test('a renamed link keeps its safety fields, and deleting a blocked link keeps 
   assert.equal((await post('/links/evidence-b/delete', {}, { cookie })).status, 303);
   assert.equal(await count("SELECT COUNT(*) AS n FROM links WHERE code = 'evidence-b'"), 0);
   assert.equal(await count("SELECT COUNT(*) AS n FROM safety_events WHERE code = 'evidence-b'"), 1);
+});
+
+// ---------- safety: people and trust (PR B) ----------
+
+const ADMIN_TEST_KEY = 'throwaway-admin-key-for-tests';
+
+// Page text with entities decoded and no-break spaces as plain spaces.
+function plain(html) {
+  return htmlText(html).replace(/&nbsp;|\u00A0/g, ' ');
+}
+
+function reportPost(fields, { ip = freshIp(), path = '/report', worker, origin = ORIGIN } = {}) {
+  const init = {
+    method: 'POST',
+    redirect: 'manual',
+    cf: HOME_CF,
+    body: new URLSearchParams(fields).toString(),
+    headers: { 'User-Agent': BROWSER_UA, 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin, 'CF-Connecting-IP': ip },
+  };
+  return (worker || mf).dispatchFetch(`${ORIGIN}${path}`, init);
+}
+
+async function adminRpc(worker, key, method, params = {}) {
+  const res = await worker.dispatchFetch(`${ORIGIN}/mcp-admin/${key}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const text = await res.text();
+  return { res, json: /json/.test(res.headers.get('Content-Type') || '') && text ? JSON.parse(text) : null };
+}
+
+async function adminCall(worker, name, args = {}) {
+  const { json } = await adminRpc(worker, ADMIN_TEST_KEY, 'tools/call', { name, arguments: args });
+  return json.result;
+}
+
+async function linkState(database, code) {
+  return { ...(await database.prepare('SELECT status, safety_category, safety_source FROM links WHERE code = ?').bind(code).first()) };
+}
+
+test('A9: a link under review shows "check before you continue", with no redirect, no QR and no click', async () => {
+  const { code } = await createLink({ url: 'https://review.safetytest.example/page' });
+  assert.deepEqual(await linkState(db, code), { status: 'review', safety_category: 'other', safety_source: 'sentinel' });
+  const event = await db.prepare("SELECT event FROM safety_events WHERE host = 'review.safetytest.example' ORDER BY id DESC").first();
+  assert.equal(event.event, 'create_review');
+  for (const path of [`/${code}`, `/q/${code}`]) {
+    const res = await click(path.slice(1), { ip: freshIp() });
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get('Location'), null, path);
+    assert.equal(res.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    assert.equal(res.headers.get('Referrer-Policy'), 'no-referrer');
+    const html = plain(await res.text());
+    assert.match(html, /<h1>Check before you continue\.<\/h1>/);
+    assert.match(html, /This link goes to <strong>review\.safetytest\.example<\/strong>\. Linki couldn't confirm it is safe yet\./);
+    assert.match(html, /<a class="button primary" href="\/" data-back>Go back<\/a>/);
+    assert.ok(html.includes(`href="${path}?go=1" rel="nofollow noreferrer">Continue to review.safetytest.example</a>`), path);
+    assert.doesNotMatch(html, /href="https:\/\/review\.safetytest\.example/, 'the destination is never a link on the page');
+    assert.doesNotMatch(html, /http-equiv="refresh"/);
+  }
+  assert.equal((await request(`/qr/${code}.png`)).status, 404);
+  assert.equal((await request(`/qr/${code}.svg`)).status, 404);
+  // Continue goes through Linki and is still not counted.
+  const go = await click(`${code}?go=1`, { ip: freshIp() });
+  assert.equal(go.status, 302);
+  assert.equal(go.headers.get('Location'), 'https://review.safetytest.example/page');
+  assert.equal(go.headers.get('Referrer-Policy'), 'no-referrer');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(await count('SELECT COUNT(*) AS n FROM clicks WHERE code = ?', code), 0);
+  const vi = plain(await (await request(`/${code}`, { headers: { 'Accept-Language': 'vi-VN,vi;q=0.9' } })).text());
+  assert.match(vi, /<html lang="vi">/);
+  assert.match(vi, /<h1>Kiểm tra trước khi tiếp tục\.<\/h1>/);
+  assert.match(vi, /Link này dẫn đến <strong>review\.safetytest\.example<\/strong>\. Linki chưa xác nhận được là an toàn\./);
+  assert.match(vi, />Quay lại<\/a>/);
+  assert.match(vi, />Tiếp tục đến review\.safetytest\.example<\/a>/);
+});
+
+test('blocked and review links never send a Location, on any public path', async () => {
+  const { code } = await createLink({ url: 'https://example.com/never-location' });
+  for (const status of ['blocked', 'review']) {
+    await db.prepare('UPDATE links SET status = ? WHERE code = ?').bind(status, code).run();
+    for (const path of [`/${code}`, `/q/${code}`, `/${code}+`, `/${code}%2B`]) {
+      const res = await request(path, { headers: { 'CF-Connecting-IP': freshIp() } });
+      assert.equal(res.headers.get('Location'), null, `${status} ${path}`);
+    }
+  }
+});
+
+test('two weak signals put a new link under review once SAFETY_WEAK is review', async () => {
+  await withWorker({ SAFETY_WEAK: 'review' }, async (worker, database) => {
+    const res = await refuse('https://vip88.club/', { worker });
+    assert.equal(res.status, 303);
+    const code = res.headers.get('Location').match(/new=([a-z0-9-]+)/)[1];
+    assert.deepEqual(await linkState(database, code), { status: 'review', safety_category: null, safety_source: 'heuristic' });
+  });
+});
+
+test('A10: the report page is Vietnamese on /vi, noindex, and refuses a link it cannot find', async () => {
+  const en = await request('/report');
+  assert.equal(en.status, 200);
+  assert.equal(en.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  const enHtml = plain(await en.text());
+  assert.match(enHtml, /<h1>Report a link<\/h1>/);
+  assert.match(enHtml, /We don't turn a link off on one report, we review it\./);
+  for (const option of ['Gambling or betting', 'Adult content', 'Phishing or scam', 'Malware', 'Other', 'Blocked by mistake']) assert.ok(enHtml.includes(`>${option}</option>`), option);
+  assert.match(enHtml, /name="robots" content="noindex"/);
+  const vi = plain(await (await request('/vi/report')).text());
+  assert.match(vi, /<html lang="vi">/);
+  assert.match(vi, /<h1>Báo cáo link<\/h1>/);
+  assert.match(vi, /Một báo cáo chưa đủ để tắt link ngay, chúng tôi sẽ xem xét\./);
+  for (const option of ['Cá cược, cá độ', 'Nội dung người lớn', 'Lừa đảo', 'Mã độc', 'Khác', 'Bị chặn nhầm']) assert.ok(vi.includes(`>${option}</option>`), option);
+  assert.doesNotMatch(vi, />(Report a link|Send report|Privacy|Support|Connect an agent)</, 'no English left on /vi/report');
+  const prefilled = plain(await (await request('/report?code=abc123')).text());
+  assert.match(prefilled, /value="linki\.test\/abc123"/);
+  const missing = await reportPost({ link: 'linki.test/no-such-link-zz', reason: 'gambling' });
+  assert.equal(missing.status, 400);
+  assert.match(plain(await missing.text()), /Paste a Linki short link, like linki\.test\/abc123\./);
+  const external = await reportPost({ link: 'https://example.com/', reason: 'gambling' });
+  assert.equal(external.status, 400, 'a report needs a Linki short link');
+  const foreign = await reportPost({ link: 'abc123', reason: 'gambling' }, { origin: 'https://evil.example' });
+  assert.equal(foreign.status, 403);
+});
+
+test('A10: one report never changes a link; three networks in a day put it under review', async () => {
+  const { code } = await createLink({ url: 'https://example.com/reported' });
+  const first = await reportPost({ link: `https://linki.test/${code}`, reason: 'gambling', note: 'casino ads' });
+  assert.equal(first.status, 303);
+  assert.equal(first.headers.get('Location'), '/report?sent=1');
+  const row = await db.prepare('SELECT kind, code, host, reason, note, status, length(reporter_hash) AS hl FROM abuse_reports WHERE code = ?').bind(code).first();
+  assert.deepEqual({ ...row }, { kind: 'report', code, host: 'example.com', reason: 'gambling', note: 'casino ads', status: 'open', hl: 32 });
+  assert.equal((await linkState(db, code)).status, 'active');
+  // The same network again still counts as one reporter.
+  const again = freshIp();
+  await reportPost({ link: code, reason: 'gambling' }, { ip: again });
+  await reportPost({ link: `${code}+`, reason: 'gambling' }, { ip: again });
+  assert.equal((await linkState(db, code)).status, 'active', 'two different reporters are not enough');
+  await reportPost({ link: `linki.test/q/${code}`, reason: 'phishing' });
+  assert.deepEqual(await linkState(db, code), { status: 'review', safety_category: null, safety_source: 'reports' });
+  const event = await db.prepare("SELECT detail FROM safety_events WHERE event = 'review_reports' AND code = ?").bind(code).first();
+  assert.equal(event.detail, '3 reporters in 24h');
+  // Reports never block: only an admin, a list or DNS does.
+  for (let i = 0; i < 3; i++) await reportPost({ link: code, reason: 'malware' });
+  assert.equal((await linkState(db, code)).status, 'review');
+});
+
+test('A10: the sixth report in an hour from one network is refused, and the honeypot stores nothing', async () => {
+  const { code } = await createLink({ url: 'https://example.com/limit' });
+  const ip = freshIp();
+  for (let i = 0; i < 5; i++) assert.equal((await reportPost({ link: code, reason: 'other' }, { ip })).status, 303, `report ${i + 1}`);
+  const sixth = await reportPost({ link: code, reason: 'other' }, { ip });
+  assert.equal(sixth.status, 429);
+  assert.match(plain(await sixth.text()), /Too many reports from this network\. Please try again in an hour\./);
+  const viSixth = await reportPost({ link: code, reason: 'other' }, { ip, path: '/vi/report' });
+  assert.match(plain(await viSixth.text()), /Quá nhiều báo cáo từ mạng này/);
+  const before = await count('SELECT COUNT(*) AS n FROM abuse_reports');
+  const bot = await reportPost({ link: code, reason: 'gambling', website: 'http://spam.example' });
+  assert.equal(bot.status, 303);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM abuse_reports'), before);
+});
+
+test('appeals: a refused site is appealed by host only, a turned-off link by its code', async () => {
+  const form = plain(await (await request('/report?type=appeal&host=gambling.safetytest.example')).text());
+  assert.match(form, /<h1>Blocked by mistake\?<\/h1>/);
+  assert.match(form, /value="gambling\.safetytest\.example"/);
+  assert.match(form, /<option value="mistake" selected>Blocked by mistake<\/option>/);
+  const sent = await reportPost({ type: 'appeal', link: 'https://www.Some-Honest-Shop.vn/sale?x=1', reason: 'mistake', note: 'my shop' });
+  assert.equal(sent.status, 303);
+  assert.equal(sent.headers.get('Location'), '/report?sent=appeal');
+  const row = await db.prepare("SELECT kind, code, host FROM abuse_reports WHERE note = 'my shop'").first();
+  assert.deepEqual({ ...row }, { kind: 'appeal', code: null, host: 'some-honest-shop.vn' });
+  const thanks = plain(await (await request('/vi/report?sent=appeal')).text());
+  assert.match(thanks, /Chúng tôi xem xét khiếu nại trong vòng 2 ngày\./);
+  const { code } = await createLink({ url: 'https://example.com/appeal-me' });
+  await db.prepare("UPDATE links SET status = 'blocked', safety_category = 'gambling' WHERE code = ?").bind(code).run();
+  await reportPost({ link: code, reason: 'mistake' });
+  assert.equal((await db.prepare("SELECT kind FROM abuse_reports WHERE code = ? ORDER BY id DESC").bind(code).first()).kind, 'appeal');
+  assert.equal((await linkState(db, code)).status, 'blocked', 'an appeal does not unblock by itself');
+  // The blocked page and the home refusal point at the forms.
+  const blocked = plain(await (await request(`/${code}`, { headers: { 'CF-Connecting-IP': freshIp() } })).text());
+  assert.ok(blocked.includes(`href="/report?code=${code}" rel="nofollow">Report this link</a>`));
+  assert.ok(blocked.includes(`href="/vi/report?code=${code}" rel="nofollow">Báo cáo link này</a>`));
+});
+
+test('A11: the admin MCP is a 404 without the secret or with a wrong key, and has no delete tool', async () => {
+  for (const path of ['/mcp-admin', '/mcp-admin/', '/mcp-admin/anything']) {
+    const res = await request(path, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } });
+    assert.equal(res.status, 404, `unset ${path}`);
+  }
+  await withWorker({ ADMIN_KEY: ADMIN_TEST_KEY }, async (worker) => {
+    const wrong = await adminRpc(worker, 'wrong-key', 'tools/list');
+    assert.equal(wrong.res.status, 404);
+    const get = await worker.dispatchFetch(`${ORIGIN}/mcp-admin/${ADMIN_TEST_KEY}`);
+    assert.equal(get.status, 405);
+    const init = await adminRpc(worker, ADMIN_TEST_KEY, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+    assert.equal(init.json.result.serverInfo.name, 'Linki Safety Admin');
+    assert.equal(init.res.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    const { json } = await adminRpc(worker, ADMIN_TEST_KEY, 'tools/list');
+    const names = json.result.tools.map((tool) => tool.name).sort();
+    assert.deepEqual(names, ['allow_domain', 'block_domain', 'block_link', 'safety_link', 'safety_queue', 'safety_stats', 'unblock_link']);
+    assert.ok(names.every((name) => !/delete|remove|purge|drop/.test(name)));
+    for (const tool of json.result.tools) assert.equal(tool.annotations.destructiveHint, false, tool.name);
+  });
+});
+
+test('admin: block and unblock a link, block and allow a domain, read the queue and the stats', async () => {
+  await withWorker({ ADMIN_KEY: ADMIN_TEST_KEY }, async (worker, database) => {
+    const make = async (url, ip = freshIp()) => {
+      const res = await workerPost(worker, { url }, { ip });
+      assert.equal(res.status, 303, url);
+      return res.headers.get('Location').match(/new=([a-z0-9-]+)/)[1];
+    };
+    const one = await make('https://shop.example.net/a');
+    const sub = await make('https://m.shop.example.net/b');
+    const other = await make('https://notshop.example.net/c');
+    await reportPost({ link: one, reason: 'gambling', note: 'bets' }, { worker });
+    await reportPost({ link: one, reason: 'mistake' }, { worker });
+
+    const queue = await adminCall(worker, 'safety_queue');
+    assert.equal(queue.structuredContent.items.length, 2);
+    assert.equal(queue.structuredContent.items[0].short_url, `${ORIGIN}/${one}`);
+    assert.equal(queue.structuredContent.items[1].reports_for_link, 1);
+
+    const blocked = await adminCall(worker, 'block_link', { code: `${ORIGIN}/${one}`, category: 'gambling', note: 'casino' });
+    assert.deepEqual(blocked.structuredContent, { code: one, status: 'blocked', category: 'gambling', source: 'admin' });
+    const resolved = await database.prepare('SELECT kind, status, resolution_note FROM abuse_reports WHERE code = ? ORDER BY id').bind(one).all();
+    assert.deepEqual(resolved.results.map((r) => `${r.kind} ${r.status} ${r.resolution_note}`), ['report blocked casino', 'appeal dismissed casino']);
+    assert.equal((await worker.dispatchFetch(`${ORIGIN}/${one}`, { redirect: 'manual', headers: { 'User-Agent': BROWSER_UA } })).status, 403);
+    assert.equal((await adminCall(worker, 'block_link', { code: one, category: 'casino' })).isError, true);
+
+    const record = await adminCall(worker, 'safety_link', { code: one });
+    assert.equal(record.structuredContent.status, 'blocked');
+    assert.equal(record.structuredContent.host, 'shop.example.net');
+    assert.equal(record.structuredContent.reports.length, 2);
+    assert.equal(record.structuredContent.events[0].event, 'admin_blocked');
+
+    const back = await adminCall(worker, 'unblock_link', { code: one, note: 'ok after review' });
+    assert.deepEqual(back.structuredContent, { code: one, status: 'active', category: null, source: 'admin' });
+
+    const domain = await adminCall(worker, 'block_domain', { host: 'https://Shop.Example.net/path', category: 'phishing', note: 'kit' });
+    assert.deepEqual(domain.structuredContent, { host: 'shop.example.net', verdict: 'block', category: 'phishing', links_changed: 2 });
+    assert.equal((await linkState(database, sub)).status, 'blocked', 'subdomains are included');
+    assert.equal((await linkState(database, other)).status, 'active', 'notshop.example.net is a different host');
+    const refused = await workerPost(worker, { url: 'https://shop.example.net/new' }, { ip: freshIp() });
+    assert.equal(refused.status, 422, 'new links to a blocked domain are refused');
+
+    const allowed = await adminCall(worker, 'allow_domain', { host: 'shop.example.net' });
+    assert.equal(allowed.structuredContent.links_changed, 2);
+    assert.equal((await linkState(database, sub)).status, 'active');
+    const row = await database.prepare("SELECT verdict, source FROM safety_domains WHERE host = 'shop.example.net'").first();
+    assert.deepEqual({ ...row }, { verdict: 'allow', source: 'admin' });
+    assert.equal((await database.prepare('SELECT COUNT(*) AS n FROM safety_domains').first()).n, 1, 'one row, updated in place');
+
+    const stats = await adminCall(worker, 'safety_stats', { days: 7 });
+    const events = stats.structuredContent.events.map((e) => e.event);
+    for (const event of ['admin_blocked', 'admin_unblocked', 'domain_blocked', 'domain_allowed']) assert.ok(events.includes(event), event);
+    assert.equal(typeof stats.structuredContent.median_hours_to_resolve, 'number');
+    assert.equal((await adminCall(worker, 'safety_link', { code: 'no-such-zz' })).isError, true);
+    assert.equal((await adminCall(worker, 'block_domain', { host: 'localhost', category: 'adult' })).isError, true);
+  });
+});
+
+test('A12: /safety and /vi/safety explain the rules, show live counts without test hosts, and pair up', async () => {
+  await withWorker({}, async (worker, database) => {
+    const now = Math.floor(Date.now() / 1000);
+    await database.batch([
+      database.prepare("INSERT INTO safety_events (ts, event, host, category, source) VALUES (?, 'create_blocked', 'a.example', 'gambling', 'list')").bind(now),
+      database.prepare("INSERT INTO safety_events (ts, event, host, category, source) VALUES (?, 'rescan_blocked', 'b.example', 'phishing', 'list')").bind(now),
+      database.prepare("INSERT INTO safety_events (ts, event, host, category, source) VALUES (?, 'create_blocked', 'gambling.safetytest.example', 'gambling', 'sentinel')").bind(now),
+      database.prepare("INSERT INTO safety_events (ts, event, host, category, source) VALUES (?, 'create_blocked', 'old.example', 'adult', 'list')").bind(now - 40 * 86400),
+    ]);
+    const get = (path) => worker.dispatchFetch(`${ORIGIN}${path}`, { headers: { 'User-Agent': BROWSER_UA } });
+    const en = await get('/safety');
+    assert.equal(en.status, 200);
+    const html = plain(await en.text());
+    assert.match(html, /<h1>How Linki keeps links safe<\/h1>/);
+    assert.match(html, /<strong>1<\/strong> Gambling links refused or turned off in the last 30 days/);
+    assert.match(html, /<strong>0<\/strong> Adult links refused or turned off/);
+    assert.match(html, /<strong>1<\/strong> Phishing, scam and malware links/);
+    assert.match(html, /Blocklist Project \(Unlicense\)/);
+    assert.match(html, /We review appeals within 2 days\./);
+    assert.match(html, /<link rel="alternate" hreflang="vi" href="https:\/\/linki\.test\/vi\/safety">/);
+    assert.doesNotMatch(html, /name="robots" content="noindex"/);
+    assert.match(html, /<a href="\/vi\/safety">Tiếng Việt<\/a>/);
+    const vi = plain(await (await get('/vi/safety')).text());
+    assert.match(vi, /<html lang="vi">/);
+    assert.match(vi, /<h1>Cách Linki giữ link an toàn<\/h1>/);
+    assert.match(vi, /<strong>1<\/strong> link cá cược bị từ chối hoặc bị tắt trong 30 ngày qua/);
+    assert.match(vi, /<a href="\/safety">English<\/a>/);
+    assert.doesNotMatch(vi, />(Privacy|Support|Connect an agent|Safety|Report a link|Your links)</, 'no English left on /vi/safety');
+  });
+});
+
+test('the footer links Safety and Report, in Vietnamese on /vi', async () => {
+  const home = await (await request('/')).text();
+  assert.match(home, /<footer class="sitefoot"><a href="\/docs\/mcp">Connect an agent<\/a><a href="\/privacy">Privacy<\/a><a href="\/support">Support<\/a><a href="\/safety">Safety<\/a><a href="\/report">Report a link<\/a><a href="\/faq">FAQ<\/a><a href="\/vi">Tiếng Việt<\/a><\/footer>/);
+  const vi = await (await request('/vi')).text();
+  assert.match(vi, /<footer class="sitefoot"><a href="\/docs\/mcp">Kết nối agent<\/a><a href="\/privacy">Quyền riêng tư<\/a><a href="\/support">Hỗ trợ<\/a><a href="\/vi\/safety">An toàn<\/a><a href="\/vi\/report">Báo cáo link<\/a><a href="\/">English<\/a><\/footer>/);
+});
+
+test('the + preview shows where a link goes and its last check, never counts a click, and hides a turned-off host', async () => {
+  const { code } = await createLink({ url: 'https://example.com/preview-me' });
+  await db.prepare('UPDATE links SET safety_checked_at = NULL WHERE code = ?').bind(code).run();
+  const fresh = await request(`/${code}+`, { headers: { 'CF-Connecting-IP': freshIp() } });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  const html = plain(await fresh.text());
+  assert.ok(html.includes(`<h1>linki.test/${code} goes to <strong>example.com</strong>.</h1>`));
+  assert.match(html, /Not checked yet\./);
+  assert.ok(html.includes(`<a class="button primary" href="/${code}" rel="nofollow">Open the link</a>`));
+  assert.ok(html.includes(`href="/report?code=${code}" rel="nofollow">Report</a>`));
+  const checkedAt = Date.UTC(2026, 11, 3, 12) / 1000;
+  await db.prepare('UPDATE links SET safety_checked_at = ? WHERE code = ?').bind(checkedAt, code).run();
+  assert.match(plain(await (await request(`/${code}%2B`)).text()), /Checked on 3 Dec 2026: no known threats\./);
+  const vi = plain(await (await request(`/${code.toUpperCase()}+`, { headers: { 'Accept-Language': 'vi' } })).text());
+  assert.ok(vi.includes(`linki.test/${code} dẫn đến <strong>example.com</strong>.`));
+  assert.match(vi, /Đã kiểm tra ngày 3\/12\/2026: chưa phát hiện mối nguy\./);
+  assert.match(vi, />Mở link<\/a>/);
+  await db.prepare("UPDATE links SET status = 'review' WHERE code = ?").bind(code).run();
+  assert.match(plain(await (await request(`/${code}+`)).text()), /Under review: Linki couldn't confirm it is safe yet\./);
+  await db.prepare("UPDATE links SET status = 'blocked', safety_category = 'adult' WHERE code = ?").bind(code).run();
+  const off = plain(await (await request(`/${code}+`)).text());
+  assert.ok(off.includes(`<h1>linki.test/${code} has been turned off.</h1>`));
+  assert.match(off, /may lead to adult content/);
+  assert.doesNotMatch(off, /example\.com|Open the link/);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM clicks WHERE code = ?', code), 0);
+  assert.equal((await request('/no-such-link-zz+')).status, 404);
+});
+
+test('Your links shows a safety badge per link, and a held link page shows its destination as text', async () => {
+  const made = await createLink({ url: 'https://example.com/badge-ok' });
+  const cookie = made.cookie;
+  const review = await createLink({ url: 'https://example.com/badge-review', cookie });
+  const off = await createLink({ url: 'https://example.com/badge-off', cookie });
+  const fresh = await createLink({ url: 'https://example.com/badge-new', cookie });
+  const now = Math.floor(Date.now() / 1000);
+  await db.batch([
+    db.prepare('UPDATE links SET safety_checked_at = ? WHERE code = ?').bind(now, made.code),
+    db.prepare("UPDATE links SET status = 'review' WHERE code = ?").bind(review.code),
+    db.prepare("UPDATE links SET status = 'blocked', safety_category = 'gambling' WHERE code = ?").bind(off.code),
+    db.prepare('UPDATE links SET safety_checked_at = NULL WHERE code = ?').bind(fresh.code),
+  ]);
+  const html = plain(await (await request('/links', { cookie })).text());
+  const row = (code) => html.slice(html.indexOf(`href="/links/${code}"`), html.indexOf('</li>', html.indexOf(`href="/links/${code}"`)));
+  assert.match(row(made.code), /<span class="sb ok">✓ Checked<\/span>/);
+  assert.match(row(review.code), /<span class="sb rv">Under review<\/span>/);
+  assert.match(row(off.code), /<span class="sb off">Turned off: gambling<\/span>/);
+  assert.doesNotMatch(row(fresh.code), /class="sb/);
+  const home = plain(await (await request('/', { cookie })).text());
+  assert.doesNotMatch(home, /class="sb /, 'badges stay on Your links, not the home page');
+  const detail = plain(await (await request(`/links/${off.code}`, { cookie })).text());
+  assert.doesNotMatch(detail, /<a href="https:\/\/example\.com\/badge-off"/);
+  assert.match(detail, /Goes to <span>https:\/\/example\.com\/badge-off<\/span>/);
+  assert.match(detail, /Turned off\. Linki turned this link off because it may lead to gambling content\./);
+  assert.ok(detail.includes(`<a href="/report?type=appeal&code=${off.code}">Blocked by mistake?</a>`));
+  const okDetail = plain(await (await request(`/links/${made.code}`, { cookie })).text());
+  assert.match(okDetail, /Goes to <a href="https:\/\/example\.com\/badge-ok"/);
+});
+
+test('the daily canary opens one queue entry when linki.ing itself is filtered', async () => {
+  const mock = dnsMock({ 'family linki.ing': DNS_FILTERED, 'security linki.ing': DNS_CLEAN });
+  await withWorker({}, async (worker, database) => {
+    const runner = await worker.getWorker();
+    for (let i = 0; i < 2; i++) {
+      await runner.scheduled({ cron: '17 3 * * *' });
+      await waitFor(async () => (await database.prepare("SELECT COUNT(*) AS n FROM safety_events WHERE event = 'canary_filtered'").first()).n === i + 1, 'canary ran');
+    }
+    const rows = await database.prepare("SELECT kind, code, host, reason, status FROM abuse_reports WHERE reason = 'canary'").all();
+    assert.deepEqual(rows.results.map((r) => ({ ...r })), [{ kind: 'report', code: null, host: 'linki.ing', reason: 'canary', status: 'open' }]);
+  }, mock);
+  // Not filtered (or no answer): nothing is written.
+  await withWorker({}, async (worker, database) => {
+    const runner = await worker.getWorker();
+    await runner.scheduled({ cron: '17 3 * * *' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await database.prepare("SELECT COUNT(*) AS n FROM abuse_reports").first()).n, 0);
+  }, dnsMock({ 'family linki.ing': DNS_CLEAN }));
 });

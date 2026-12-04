@@ -29,6 +29,7 @@ Google Analytics loads on Linki's own pages from `GA_ID` at the top of `src/inde
 - The home hero is animated: the click count ticks up, the shapes in the blue card float and follow the mouse, and example chips scroll under it. All of it stops under `prefers-reduced-motion`.
 - Under the hero, the homepage lists what Linki offers in four short points (`USPS` in `src/index.js`).
 - Linki refuses short links to gambling, adult, phishing and scam sites, and turns off links that turn bad later (a 403 page, no redirect). The check runs when a link is made and in the daily cron, never on a click. It uses bundled lists, a short word list and Cloudflare's family DNS, and fails open if DNS is slow. `SAFETY_MODE` (`enforce`, `log`, `off`) and `SAFETY_WEAK` (`log`, `review`) in `wrangler.toml` control it. `node scripts/safety-check.mjs <host>` explains a verdict offline. `migrations/0009_safety.sql` adds the columns and tables.
+- Anyone can report a link at `/report` (`/vi/report`); `/safety` (`/vi/safety`) explains the rules and shows live counts; `linki.ing/<code>+` previews where a link goes. Reports and appeals land in `abuse_reports`. The admin MCP at `/mcp-admin/<ADMIN_KEY>` reads that queue and blocks or allows links and domains. Set `ADMIN_KEY` with `wrangler secret put ADMIN_KEY`; without it the route is a 404. Nothing it does deletes a row.
 
 ## Use Linki from an AI agent (MCP)
 
