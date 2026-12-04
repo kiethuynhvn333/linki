@@ -1,3 +1,34 @@
+# Safety: reports, admin, Safety page, preview, badges (4 Dec 2026)
+
+People can now see, report and appeal what the safety gate does, and an admin can act on it without touching the database.
+
+- **Under review.** A link can be made but held: the review test host, an admin "review" row, or (once `SAFETY_WEAK=review`) two weak signals. Its visitors see "Check before you continue" with the host as text, Go back as the main button and a small Continue link. No automatic redirect, no click counted, `noindex`, `no-referrer`. `/q/<code>` behaves the same. No QR code.
+- **Report a link** at `/report` and `/vi/report`: the short link, a reason, an optional note. No account or email. A hidden honeypot field and 5 reports an hour per network. One report never turns a link off. Reports from three different networks in 24 hours put it under review. Only an admin, a list or DNS blocks a link.
+- **Appeals** use the same form (reason "Blocked by mistake"). An appeal of a refused link stores only its host. The refusal on the home form, the MCP error (`appeal_url`), the blocked page and the interstitial now point at these forms instead of GitHub issues.
+- **Admin MCP** at `/mcp-admin/<ADMIN_KEY>` (a Worker secret; without it the route is a 404). Tools: `safety_queue`, `safety_link`, `block_link`, `unblock_link`, `block_domain`, `allow_domain`, `safety_stats`. None of them deletes anything. Every decision is a status change, logged in `safety_events`.
+- **`/safety` and `/vi/safety`**: what Linki refuses, how it checks, what it stores, how to report or appeal, live counts for the last 30 days (test hosts left out), and the list sources. In the sitemap, robots.txt and llms.txt.
+- **Preview**: add `+` to a short link (`linki.ing/abc123+`) to see where it goes and when it was last checked. A turned-off link does not show its host. Never counted as a click.
+- **Badges** in Your links: Checked, Under review, Turned off (with the reason). A held link's page shows its destination as text, not a link.
+- **Canary**: the daily job asks Cloudflare's DNS filters about linki.ing itself and opens one queue entry if it is ever filtered.
+- The footer links Safety and Report a link. On Vietnamese pages the whole footer is in Vietnamese.
+
+No database change beyond `migrations/0009_safety.sql`.
+
+# Safety gate (4 Dec 2026)
+
+Linki refuses short links to gambling, adult, phishing and scam sites, and can turn off a link that turns bad later.
+
+- **At creation.** The home form, `/create` and the MCP `create_link` tool check the destination host (and a URL inside a query value) before saving: look-alike letters, IP addresses and other link shorteners are refused; then an admin decision, an allow list of well-known sites, the bundled Blocklist Project lists (gambling, phishing, scam, fraud, as Bloom filters), a short list of gambling and adult words, and finally Cloudflare's family DNS (1.1.1.3, then 1.1.1.2) with a 700 ms limit. If DNS is slow or down, the link is made.
+- **The refusal** says why in one line, in English on `/` and Vietnamese on `/vi`, with a "Think this is a mistake?" link. MCP clients get a structured error (`blocked_destination`, the category, the message in both languages, an appeal link).
+- **Strikes.** Three refused links from one network in 24 hours pause link creation from it for the rest of the day (429). The test hosts under `.safetytest.example` do not count.
+- **Turned-off links.** A blocked link shows a 403 page in Vietnamese and English and never redirects. Its QR code and `/q/` address stay closed. The click is not counted.
+- **Daily check.** The 03:17 UTC job re-checks active links not checked in the last 7 days (busiest first, 2000 a day, at most 30 DNS lookups, so the whole job stays under the free plan's 50 subrequests) and turns off the ones that now match. It never turns a link back on.
+- **Shadow mode.** Weaker signals (words like "bet" or "vip", domains like .top or .xyz) are only logged for now (`SAFETY_WEAK=log`). `SAFETY_MODE` (`enforce`, `log` or `off`) can switch the whole gate to logging only, without a code change.
+- Nothing is deleted: blocking changes a status. A test fails if a new DELETE appears.
+- `node scripts/safety-check.mjs <host>` explains what the gate says about a host, offline. `node scripts/build-safety-lists.mjs` rebuilds `src/safety-lists.bin` from a pinned upstream commit.
+
+Database: `migrations/0009_safety.sql` (new columns on `links`, three new tables). Apply it with `wrangler d1 execute --file` before deploying.
+
 # Empty recent links, full short link, /vi leftovers (4 Dec 2026)
 
 - Deleting the last link on the home page removes the whole Recent links block: the heading, See all, the list, the "Deleted" line and the MCP row. While other rows are still there, "Deleted" stays. Your links, after the last row goes, shows the same empty state a reload shows ("No links yet", "Create your first link").

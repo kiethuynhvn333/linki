@@ -21,11 +21,25 @@ type = "Data"
 globs = ["**/*.png"]
 fallthrough = true
 
+# Bundled safety lists (Bloom filters), built by scripts/build-safety-lists.mjs.
+[[rules]]
+type = "Data"
+globs = ["**/*.bin"]
+fallthrough = true
+
 # Square icon served at /icon.svg. No build step.
 [[rules]]
 type = "Text"
 globs = ["**/*.svg"]
 fallthrough = true
+
+# Safety gate. SAFETY_MODE: off | log | enforce. enforce refuses links that a
+# list, a DNS safety resolver or a strong token condemns. SAFETY_WEAK: log | review.
+# log only records weak heuristic signals (shadow mode, the first week); review
+# would mark those links for the interstitial. Not secrets.
+[vars]
+SAFETY_MODE = "enforce"
+SAFETY_WEAK = "log"
 
 [[d1_databases]]
 binding = "DB"
@@ -43,6 +57,8 @@ routes = []
 
 [env.staging.vars]
 NOINDEX = "1"
+SAFETY_MODE = "enforce"
+SAFETY_WEAK = "log"
 
 [[env.staging.d1_databases]]
 binding = "DB"
