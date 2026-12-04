@@ -599,7 +599,13 @@ async function createLink(request, env, url) {
   if (made.error) {
     // page() takes the language, nav and footer from the path, so the /vi form is shown as /vi.
     const view = vi ? new URL('/vi', url) : url;
-    return homePage(request, env, view, { error: made.error, field: made.field, rawUrl, name: rawName, status: made.status }, vi);
+    return homePage(request, env, view, {
+      error: vi ? viMessage(made.error) : made.error,
+      field: made.field,
+      rawUrl,
+      name: rawName,
+      status: made.status,
+    }, vi);
   }
 
   const asked = made.taken ? `&asked=${made.taken}` : '';
@@ -727,14 +733,19 @@ function withEnding(name, length) {
 async function renameLink(request, env, code) {
   const owner = getOwner(request);
   const json = (request.headers.get('Accept') || '').includes('application/json');
-  const fail = (status, error) =>
-    json ? jsonResponse({ error }, status) : messagePage(request, env, status, 'Name not changed', error);
+  // lang=vi is only known once the body is read. A body that cannot be read stays English.
+  let vi = false;
+  const fail = (status, error) => {
+    const text = vi ? viMessage(error) : error;
+    return json ? jsonResponse({ error: text }, status) : messagePage(request, env, status, 'Name not changed', text);
+  };
   let form;
   try {
     form = await request.formData();
   } catch {
     return fail(400, 'That request could not be read. Please try again.');
   }
+  vi = String(form.get('lang') || '') === 'vi';
   const named = checkName(String(form.get('name') || '').trim());
   if (named.error) return fail(400, named.error);
   const name = named.name;
@@ -805,6 +816,34 @@ async function renameLink(request, env, code) {
 }
 
 const RENAME_LOCKED = `This link has more than ${RENAME_MAX_CLICKS.toLocaleString('en-US')} clicks, so its name can no longer be changed.`;
+
+// Form and rename errors stay English everywhere except /vi. The keys are the
+// English sentences makeLink and renameLink already return.
+function viMessage(error) {
+  const fixed = {
+    'Paste a URL first.': 'Dán một link trước.',
+    'That URL is too long.': 'Link này quá dài.',
+    'Only http and https links are supported.': 'Chỉ hỗ trợ link http và https.',
+    'That does not look like a valid URL.': 'Có vẻ đây không phải là một link hợp lệ.',
+    'Links with a username or password in them are not supported.': 'Không hỗ trợ link có tên đăng nhập hoặc mật khẩu.',
+    'A short link cannot point back to this site.': 'Link ngắn không thể trỏ về chính trang này.',
+    'That name is too long.': 'Tên này quá dài.',
+    [`A custom name needs at least ${NAME_MIN_LENGTH} letters or numbers.`]: `Tên tùy chỉnh cần ít nhất ${NAME_MIN_LENGTH} chữ hoặc số.`,
+    'You have created a lot of links in the last hour. Please try again later.': 'Bạn đã tạo nhiều link trong một giờ qua. Hãy thử lại sau.',
+    'You have reached the daily limit for new links. Please try again tomorrow.': 'Bạn đã hết lượt tạo link trong ngày. Hãy thử lại vào ngày mai.',
+    'That request could not be read. Please try again.': 'Không đọc được yêu cầu này. Hãy thử lại.',
+    'Type a name first.': 'Hãy nhập một tên trước.',
+    'This link is not in your list.': 'Link này không có trong danh sách của bạn.',
+    'Could not change the name.': 'Không đổi được tên.',
+    [RENAME_LOCKED]: `Link này có hơn ${RENAME_MAX_CLICKS.toLocaleString('vi-VN')} lượt click, nên không đổi được tên nữa.`,
+  };
+  if (fixed[error]) return fixed[error];
+  const taken = /^“(.*)” is already taken\. Try another name\.$/.exec(error);
+  if (taken) return `“${taken[1]}” đã được dùng. Hãy thử tên khác.`;
+  const reserved = /^“(.*)” is not available\. Try another name\.$/.exec(error);
+  if (reserved) return `“${reserved[1]}” không dùng được. Hãy thử tên khác.`;
+  return error;
+}
 
 async function deleteLink(request, env, code) {
   const owner = getOwner(request);
@@ -1074,7 +1113,7 @@ async function homePage(request, env, url, state = {}, vi = false) {
     ${created ? '' : marquee}
     ${
       links.length
-        ? `<section>
+        ? `<section class="recent">
             <div class="sectionhead"><h2>${recent}</h2><a href="/links">${seeAll}</a></div>
             ${linkList(links, url.origin, offset, vi)}
             ${mcpLine(mcp, url, vi)}
@@ -1185,23 +1224,29 @@ function mcpLine(mcp, url, vi = false) {
             </aside>`;
 }
 
-// The short link with a name that can be edited in place. The name gets the
-// room: a long host is cut from its start ("…workers.dev/") before the name is.
-// Clicking anywhere in the box, or the pen, starts editing (see the page script).
+// The short link with a name that can be edited in place. The domain stays
+// whole (linki.ing/); a long name wraps onto the next line instead of cutting
+// it. Clicking the box, or the pen, starts editing (see the page script).
 // vi sends lang=vi, so a rename from the /vi result card comes back to /vi.
 function renameForm(link, url, back, vi = false) {
-  const confirm = link.click_count
-    ? ' data-confirm="Change the name? The old address keeps working and forwards to the new one."'
-    : '';
-  const size = link.code.length > 14 ? ' long' : '';
-  return `<form class="rn${size}" method="post" action="/links/${link.code}/rename" data-rename${confirm}>
+  const confirmText = vi
+    ? 'Đổi tên? Địa chỉ cũ vẫn hoạt động và tự chuyển sang tên mới.'
+    : 'Change the name? The old address keeps working and forwards to the new one.';
+  const confirm = link.click_count ? ` data-confirm="${confirmText}"` : '';
+  const size = link.code.length > 28 ? ' xlong' : link.code.length > 14 ? ' long' : '';
+  const renameError = vi ? ' data-rename-error="Không đổi được tên."' : '';
+  const nameLabel = vi
+    ? `Tên link ngắn của bạn, phía sau ${url.host}/`
+    : `Name of your short link, after ${url.host}/`;
+  const penLabel = vi ? 'Đổi tên' : 'Change the name';
+  const save = vi ? 'Lưu' : 'Save';
+  return `<form class="rn${size}" method="post" action="/links/${link.code}/rename" data-rename${confirm}${renameError}>
           <input type="hidden" name="back" value="${back}">${vi ? '\n          <input type="hidden" name="lang" value="vi">' : ''}
           <span class="pre" aria-hidden="true"><bdi>${esc(url.host)}/</bdi></span>
-          <input name="name" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60"
-            value="${link.code}" data-was="${link.code}" aria-label="Name of your short link, after ${esc(url.host)}/"
-            style="flex-basis:${link.code.length + 1}ch">
-          <button type="button" class="pen" tabindex="-1" aria-label="Change the name"><svg viewBox="0 0 20 20" aria-hidden="true">${EDIT_ICON}</svg></button>
-          <button type="submit" class="sv">Save</button>
+          <textarea name="name" rows="1" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60"
+            data-was="${link.code}" aria-label="${esc(nameLabel)}">${esc(link.code)}</textarea>
+          <button type="button" class="pen" tabindex="-1" aria-label="${penLabel}"><svg viewBox="0 0 20 20" aria-hidden="true">${EDIT_ICON}</svg></button>
+          <button type="submit" class="sv">${save}</button>
         </form>
         <p class="rnmsg" role="alert" hidden></p>`;
 }
@@ -4947,12 +4992,16 @@ document.addEventListener('click', async function (e) {
 // Rename. Clicking the box or the pen starts editing with the name selected.
 // While editing, the name is highlighted and Save replaces the pen. Escape undoes.
 document.querySelectorAll('form[data-rename]').forEach(function (form) {
-  var input = form.querySelector('input[name=name]');
+  var input = form.querySelector('textarea[name=name]');
   var was = input.getAttribute('data-was');
   var note = form.parentNode.querySelector('.rnmsg');
+  var fit = function () {
+    input.style.height = 'auto';
+    input.style.height = input.scrollHeight + 'px';
+  };
   var sync = function () {
     form.classList.toggle('dirty', input.value.trim() !== was);
-    input.style.flexBasis = (input.value.length + 1) + 'ch';
+    fit();
     if (note) note.hidden = true;
   };
   input.addEventListener('input', sync);
@@ -4962,11 +5011,17 @@ document.querySelectorAll('form[data-rename]').forEach(function (form) {
     input.select();
   });
   input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (form.requestSubmit) form.requestSubmit();
+      return;
+    }
     if (e.key !== 'Escape') return;
     input.value = was;
     sync();
     input.blur();
   });
+  fit();
 });
 document.querySelectorAll('input.short').forEach(function (el) {
   el.addEventListener('focus', function () { el.select(); });
@@ -4988,6 +5043,7 @@ document.addEventListener('submit', function (e) {
     e.preventDefault();
     var note = form.parentNode.querySelector('.rnmsg');
     var save = form.querySelector('.sv');
+    var renameFallback = form.getAttribute('data-rename-error') || 'Could not change the name.';
     save.disabled = true;
     fetch(form.action, {
       method: 'POST',
@@ -4997,16 +5053,16 @@ document.addEventListener('submit', function (e) {
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (res.ok && data.location) { location.href = data.location; return; }
-          throw new Error(data.error || 'Could not change the name.');
+          throw new Error(data.error || renameFallback);
         });
       })
       .catch(function (err) {
         save.disabled = false;
         var message = err && err.message ? err.message : '';
-        if (!message || message === 'Failed to fetch') message = 'Could not change the name.';
+        if (!message || message === 'Failed to fetch') message = renameFallback;
         note.textContent = message;
         note.hidden = false;
-        form.querySelector('input[name=name]').focus({ preventScroll: true });
+        form.querySelector('textarea[name=name]').focus({ preventScroll: true });
       });
     return;
   }
@@ -5026,6 +5082,31 @@ document.addEventListener('submit', function (e) {
     })
     .then(function () {
       var list = row.parentNode;
+      row.remove();
+      // The last row: the home page drops the whole Recent links block, the same
+      // way the server omits it when there are no links. Your links shows the
+      // empty state a reload shows.
+      if (!list.children.length) {
+        var recent = list.closest('.recent');
+        if (recent) {
+          recent.remove();
+          return;
+        }
+        var stale = list.previousElementSibling;
+        if (stale && stale.classList.contains('delnote')) stale.remove();
+        var empty = document.createElement('div');
+        empty.className = 'empty';
+        var p = document.createElement('p');
+        p.textContent = 'No links yet';
+        var a = document.createElement('a');
+        a.className = 'button primary';
+        a.href = '/';
+        a.textContent = 'Create your first link';
+        empty.appendChild(p);
+        empty.appendChild(a);
+        list.replaceWith(empty);
+        return;
+      }
       var note = list.previousElementSibling;
       if (!note || !note.classList.contains('delnote')) {
         note = document.createElement('p');
@@ -5034,8 +5115,6 @@ document.addEventListener('submit', function (e) {
         list.parentNode.insertBefore(note, list);
       }
       note.textContent = list.getAttribute('data-deleted') || 'Deleted';
-      row.remove();
-      if (!list.children.length) list.remove();
     })
     .catch(function (err) {
       if (btn) btn.disabled = false;
@@ -5811,14 +5890,18 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .pv::before{bottom:-84px}
 .rc :focus-visible{outline-color:var(--on-accent)}
 .cap{font-size:13px;font-weight:600}
-.rn{display:flex;align-items:center;margin-top:14px;padding:6px 6px 6px 16px;border-radius:14px;background:#FFFFFF;color:#1E2330;font:700 22px/1.2 var(--mono);cursor:text}
-.rn.long{font-size:17px}
+/* The domain never shrinks. A short name sits beside it; a long one wraps
+   onto the next line, still in full, rather than cutting linki.ing/. */
+.rn{display:flex;flex-wrap:wrap;align-items:center;min-width:0;max-width:100%;margin-top:14px;padding:6px 6px 6px 16px;border-radius:14px;background:#FFFFFF;color:#1E2330;font:700 22px/1.2 var(--mono);cursor:text}
+.rn.long{font-size:15px}
+.rn.xlong{font-size:13px}
 .rn:focus-within{outline:3px solid var(--on-accent);outline-offset:2px}
-.rn .pre{flex:0 1000 auto;min-width:2.5ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;color:#676B77}
-.rn input[type=text]{flex:1 1 auto;width:0;min-width:6ch;height:40px;padding:0 6px 0 3px;border-radius:8px;background:none;color:inherit;font:inherit;text-overflow:ellipsis}
-.rn:hover input[type=text]{box-shadow:inset 0 -2px 0 #C5D2EE}
-.rn:focus-within input[type=text]{background:#E8EFFF;box-shadow:inset 0 -2px 0 #2665D6}
-.rn input:focus-visible{outline:0}
+.rn .pre{flex:none;white-space:nowrap;overflow:visible;text-overflow:clip;color:#676B77}
+.rn textarea{flex:1 1 0;width:0;min-width:0;min-height:40px;margin:0;padding:8px 6px 8px 3px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;line-height:1.2;resize:none;overflow:hidden;overflow-wrap:anywhere;field-sizing:content}
+.rn.long textarea,.rn.xlong textarea{flex-basis:calc(100% - 48px);width:auto;min-width:calc(100% - 48px)}
+.rn:hover textarea{box-shadow:inset 0 -2px 0 #C5D2EE}
+.rn:focus-within textarea{background:#E8EFFF;box-shadow:inset 0 -2px 0 #2665D6}
+.rn textarea:focus-visible{outline:0}
 .rn .pen{flex:none;width:34px;height:34px;margin-left:6px;padding:0;border:0;background:none;color:#676B77}
 .rn .pen svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .rn:hover .pen{background:#F3F3F1;color:#1E2330}
@@ -5842,7 +5925,9 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
    closed the pink and mustard shapes sit below that slot, never under text. */
 .rc:not(.pv){--slot:140px;min-height:308px;padding-right:calc(26px + var(--slot) + 24px)}
 :lang(vi) .rc:not(.pv){min-height:326px}
-.rc:not(.pv) .rn{font-size:20px}
+.rc:not(.pv) .rn{font-size:16px}
+.rc:not(.pv) .rn.long{font-size:14px}
+.rc:not(.pv) .rn.xlong{font-size:13px}
 .rc .acts{position:static;display:flow-root;margin-top:20px}
 .acts>.cl,.qrbox>summary{position:relative;z-index:1;height:48px;border-radius:14px;font:700 15px/1 var(--ui)}
 .cl{float:left;margin-right:8px;padding:0 22px;border:0;background:#FFFFFF;color:#1E2330}
@@ -6053,8 +6138,8 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .namef input[type=text]{padding-right:8px}
   .rc::after{width:80px;height:80px;border-radius:20px;right:-34px;top:-44px;bottom:auto}
   .rc::before{display:none}
-  .rc .rn{font-size:18px}
-  .rc .rn.long{font-size:15px}
+  .rc:not(.pv) .rn{font-size:15px}
+  .rc:not(.pv) .rn.long,.rc:not(.pv) .rn.xlong{font-size:13px}
   .chip .host{display:none}
   .go,.tk,.qrcap{max-width:100%}
   .mcpf{flex-wrap:wrap}
@@ -6101,8 +6186,8 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .rnz .rn:focus-within{outline-color:var(--ink)}
 .rnz .rn .pre,.rnz .rn .pen{color:var(--muted)}
 .rnz .rn:hover .pen{background:var(--surface);color:var(--ink)}
-.rnz .rn:hover input[type=text]{box-shadow:inset 0 -2px 0 var(--line)}
-.rnz .rn:focus-within input[type=text]{background:var(--surface);box-shadow:inset 0 -2px 0 var(--accent-text)}
+.rnz .rn:hover textarea{box-shadow:inset 0 -2px 0 var(--line)}
+.rnz .rn:focus-within textarea{background:var(--surface);box-shadow:inset 0 -2px 0 var(--accent-text)}
 .rnz .rn .sv{background:var(--ink);color:var(--on-ink)}
 .rnz+.dz{margin-top:20px}
 .dz{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:28px;padding-top:20px;border-top:1px solid var(--line-soft);font-size:14px;color:var(--muted)}
