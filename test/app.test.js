@@ -4646,6 +4646,32 @@ test('the daily job re-checks old links, blocks for the next click, and leaves a
   }, mock);
 });
 
+test('the daily job checks hundreds of links in a few writes and asks DNS at most 30 times', async () => {
+  // 230 clean links on hosts that need no DNS, plus 60 distinct hosts that do.
+  const answers = {};
+  for (let i = 0; i < 60; i++) answers[`family h${i}.mockdns.net`] = DNS_CLEAN;
+  const mock = dnsMock(answers);
+  await withWorker({}, async (worker, database) => {
+    const now = Math.floor(Date.now() / 1000);
+    const insert = (code, destination, host) =>
+      database.prepare('INSERT INTO links (code, owner_id, destination, created_at, creator_hash, dest_host) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(code, 'owner-x', destination, now - 30 * 86400, 'creator-x', host);
+    const rows = [];
+    for (let i = 0; i < 230; i++) rows.push(insert(`bulk-${i}`, `https://example.org/p/${i}`, 'example.org'));
+    for (let i = 0; i < 60; i++) rows.push(insert(`dns-${i}`, `https://h${i}.mockdns.net/`, `h${i}.mockdns.net`));
+    await database.batch(rows);
+    const runner = await worker.getWorker();
+    await runner.scheduled({ cron: '17 3 * * *' });
+    const checked = async (prefix) =>
+      (await database.prepare("SELECT COUNT(*) AS n FROM links WHERE code LIKE ? AND safety_checked_at IS NOT NULL").bind(`${prefix}%`).first()).n;
+    await waitFor(async () => (await checked('bulk-')) === 230, 'every clean link was marked checked');
+    const asked = await checked('dns-');
+    assert.ok(asked > 0 && asked <= 30, `DNS answers used: ${asked}`);
+    const left = await database.prepare("SELECT COUNT(*) AS n FROM links WHERE code LIKE 'dns-%' AND safety_checked_at IS NULL").first();
+    assert.equal(left.n, 60 - asked, 'the rest stay due for tomorrow');
+  }, mock);
+});
+
 test('the safety migration only adds, matches schema.sql, and schema.sql can run twice', async () => {
   const migration = readFileSync(`${ROOT}migrations/0009_safety.sql`, 'utf8');
   const code = migration.replace(/^--.*$/gm, '');

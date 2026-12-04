@@ -63,8 +63,14 @@ const STRIKE_LIMIT = 3;
 // The daily re-check: links checked longer ago than this are due again.
 const RESCAN_AFTER = 7 * 86400;
 const RESCAN_LIMIT = 2000;
-// DNS questions per cron run. The free plan allows 50 subrequests per invocation.
-const RESCAN_DNS_BUDGET = 40;
+// DNS questions per cron run. The free plan allows 50 subrequests per
+// invocation, and D1 calls may count too, so the whole daily job stays under
+// about 45: 30 DNS questions, the canary's 2, and about 10 D1 calls (writes go
+// in at most a few batches, with checked links grouped by IN lists).
+const RESCAN_DNS_BUDGET = 30;
+const RESCAN_FILL_LIMIT = 200;
+const WRITE_BATCH = 200;
+const IN_LIST = 90;
 const CHART_DAYS = 30;
 const OWNER_COOKIE_MAX_AGE = 31536000; // one year, renewed on every visit
 const CLICK_RETENTION_DAYS = 400; // raw click rows; totals live on the links row
@@ -612,7 +618,7 @@ async function safetyRescan(env) {
   if (mode === 'off') return { skipped: true };
   const now = Math.floor(Date.now() / 1000);
 
-  const missing = await env.DB.prepare('SELECT code, destination FROM links WHERE dest_host IS NULL LIMIT 1000').all();
+  const missing = await env.DB.prepare('SELECT code, destination FROM links WHERE dest_host IS NULL LIMIT ?').bind(RESCAN_FILL_LIMIT).all();
   const fills = [];
   for (const row of missing.results) {
     let host = '';
@@ -678,6 +684,7 @@ async function safetyRescan(env) {
   }
 
   const writes = [];
+  const clean = [];
   let blocked = 0;
   let checked = 0;
   for (const { link, results } of work) {
@@ -728,12 +735,16 @@ async function safetyRescan(env) {
         })
       );
     }
-    if (!verdict && complete) {
-      checked += 1;
-      writes.push(env.DB.prepare('UPDATE links SET safety_checked_at = ? WHERE code = ?').bind(now, link.code));
-    }
+    if (!verdict && complete) clean.push(link.code);
   }
-  for (let i = 0; i < writes.length; i += 50) await env.DB.batch(writes.slice(i, i + 50));
+  checked = clean.length;
+  for (let i = 0; i < clean.length; i += IN_LIST) {
+    const codes = clean.slice(i, i + IN_LIST);
+    writes.push(
+      env.DB.prepare(`UPDATE links SET safety_checked_at = ? WHERE code IN (${codes.map(() => '?').join(', ')})`).bind(now, ...codes)
+    );
+  }
+  for (let i = 0; i < writes.length; i += WRITE_BATCH) await env.DB.batch(writes.slice(i, i + WRITE_BATCH));
   return { due: due.length, blocked, checked, dns: counter.used };
 }
 

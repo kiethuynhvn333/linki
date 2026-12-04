@@ -6,7 +6,7 @@ Linki refuses short links to gambling, adult, phishing and scam sites, and can t
 - **The refusal** says why in one line, in English on `/` and Vietnamese on `/vi`, with a "Think this is a mistake?" link. MCP clients get a structured error (`blocked_destination`, the category, the message in both languages, an appeal link).
 - **Strikes.** Three refused links from one network in 24 hours pause link creation from it for the rest of the day (429). The test hosts under `.safetytest.example` do not count.
 - **Turned-off links.** A blocked link shows a 403 page in Vietnamese and English and never redirects. Its QR code and `/q/` address stay closed. The click is not counted.
-- **Daily check.** The 03:17 UTC job re-checks active links not checked in the last 7 days (busiest first, 2000 a day, at most 40 DNS lookups) and turns off the ones that now match. It never turns a link back on.
+- **Daily check.** The 03:17 UTC job re-checks active links not checked in the last 7 days (busiest first, 2000 a day, at most 30 DNS lookups, so the whole job stays under the free plan's 50 subrequests) and turns off the ones that now match. It never turns a link back on.
 - **Shadow mode.** Weaker signals (words like "bet" or "vip", domains like .top or .xyz) are only logged for now (`SAFETY_WEAK=log`). `SAFETY_MODE` (`enforce`, `log` or `off`) can switch the whole gate to logging only, without a code change.
 - Nothing is deleted: blocking changes a status. A test fails if a new DELETE appears.
 - `node scripts/safety-check.mjs <host>` explains what the gate says about a host, offline. `node scripts/build-safety-lists.mjs` rebuilds `src/safety-lists.bin` from a pinned upstream commit.
