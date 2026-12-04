@@ -1431,6 +1431,25 @@ test('bad destinations are refused with a clear message', async () => {
   assert.equal(await count('SELECT COUNT(*) AS n FROM links WHERE destination LIKE ?', '%evil.example%'), 0);
 });
 
+test('a refused form marks the field the mistake is in, on / and /vi', async () => {
+  const urlInput = (html) => html.match(/<input id="url"[^>]*>/)[0];
+  const nameInput = (html) => html.match(/<input id="name"[^>]*>/)[0];
+  for (const lang of [undefined, 'vi']) {
+    const badUrl = await (await post('/create', { url: 'not a url', ...(lang ? { lang } : {}) })).text();
+    assert.match(badUrl, /<p class="error" id="create-error" role="alert">/);
+    assert.match(urlInput(badUrl), /aria-invalid="true" aria-describedby="create-error"/);
+    assert.doesNotMatch(nameInput(badUrl), /aria-invalid/);
+
+    const badName = await (await post('/create', { url: 'https://example.com/x', name: '!!', ...(lang ? { lang } : {}) })).text();
+    assert.match(nameInput(badName), /aria-invalid="true" aria-describedby="create-error"/);
+    assert.doesNotMatch(urlInput(badName), /aria-invalid/);
+  }
+  // A clean form marks nothing.
+  const plain = await (await request('/')).text();
+  assert.doesNotMatch(urlInput(plain), /aria-invalid/);
+  assert.doesNotMatch(nameInput(plain), /aria-invalid/);
+});
+
 // The form and create_link both call makeLink, which calls checkDestination.
 test('a short link may point at the home page and keeps the UTM query', async () => {
   const destination =

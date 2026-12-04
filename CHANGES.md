@@ -1,3 +1,16 @@
+# Home polish (4 Dec 2026)
+
+The result card and the create form look like one product. Nothing was added to the page and no text changed.
+
+- **Result card.** The short link, where it goes, then one row: Copy link (white, the main button) and QR code (an outlined peer with a chevron, no longer an underlined link). The empty band between "Goes to" and Copy is gone.
+- **QR code.** On cards 600px and wider the code opens in a slot kept free on the card's right, beside the link, with Download and SVG as one control under it and the "Each scan is counted" line small and quiet. The card is the same height open and closed, so nothing below it moves. On phones the code opens under the buttons; the buttons stay where they were. Still `<details>`, no script.
+- **Shapes.** The pink and mustard shapes sit under the empty slot when the QR is closed and slide off the card's edge when it opens. On phones the pink corner is smaller so it no longer sits behind the link box. On the preview card the mustard dot no longer sits under "lượt click".
+- **Width.** With a link made, the card column is a little wider from 1060px; below that the form and card stack, so the link is never cut.
+- **Create form.** The URL field, the name field and Create link are 56px tall with a 16px radius and a 2px border. Both fields use Inter at 16px (no iOS zoom); monospace stays for short links that exist. The URL field keeps the ink border; the name field has a quiet border and an ink `linki.ing/` prefix. Create link sits beside the name on wide screens and full width on phones. Focus is one blue ring; a refused form turns the field the mistake is in red (`aria-invalid`, pointing at the message).
+- **Link page.** The QR card's Download and SVG are the same segmented control, in ink.
+
+No database change.
+
 # QR follow-ups (4 Dec 2026)
 
 - A turned-off link no longer shows a QR code on its page or on the result card. Its image and `/q/` address were already closed.

@@ -599,7 +599,7 @@ async function createLink(request, env, url) {
   if (made.error) {
     // page() takes the language, nav and footer from the path, so the /vi form is shown as /vi.
     const view = vi ? new URL('/vi', url) : url;
-    return homePage(request, env, view, { error: made.error, rawUrl, name: rawName, status: made.status }, vi);
+    return homePage(request, env, view, { error: made.error, field: made.field, rawUrl, name: rawName, status: made.status }, vi);
   }
 
   const asked = made.taken ? `&asked=${made.taken}` : '';
@@ -619,9 +619,9 @@ async function createLink(request, env, url) {
 // The website does not pass decorate.
 async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, limit, decorate, via, traffic }) {
   const checked = checkDestination(rawUrl, ownHost);
-  if (checked.error) return { error: checked.error, status: 400 };
+  if (checked.error) return { error: checked.error, status: 400, field: 'url' };
   const named = checkName(rawName);
-  if (named.error) return { error: named.error, status: 400 };
+  if (named.error) return { error: named.error, status: 400, field: 'name' };
 
   const now = Math.floor(Date.now() / 1000);
   if (!isUnlimitedOwner(env, ownerId)) {
@@ -998,12 +998,16 @@ async function homePage(request, env, url, state = {}, vi = false) {
         ${renameForm(link, url, 'home', vi)}
         <p class="go">${vi ? 'Dẫn tới' : 'Goes to'} ${esc(truncate(link.destination, 70))}</p>
         ${note}
-        <button type="button" class="cl" data-copy="${esc(shortUrl)}">${vi ? 'Sao chép link' : 'Copy link'}</button>
-        ${linkIsServable(link) ? qrBox(link.code, url, vi) : ''}
+        <div class="acts">
+          <button type="button" class="cl" data-copy="${esc(shortUrl)}">${vi ? 'Sao chép link' : 'Copy link'}</button>
+          ${linkIsServable(link) ? qrBox(link.code, url, vi) : ''}
+        </div>
       </section>`;
     }
   }
-  const error = state.error ? `<p class="error" role="alert">${esc(state.error)}</p>` : '';
+  const error = state.error ? `<p class="error" id="create-error" role="alert">${esc(state.error)}</p>` : '';
+  // The field the mistake is in gets the error border and points at the message.
+  const invalid = (field) => (state.error && state.field === field ? ' aria-invalid="true" aria-describedby="create-error"' : '');
   // The example card and chips show the real host when it is short (linki.ing).
   const shortHost = url.host.length <= 16 ? url.host : 'linki';
   const previewCap = vi ? 'Link ngắn của bạn' : 'Your short link';
@@ -1054,12 +1058,12 @@ async function homePage(request, env, url, state = {}, vi = false) {
         <form method="post" action="/create" class="create">${vi ? '\n          <input type="hidden" name="lang" value="vi">' : ''}
           <label class="sr" for="url">${urlLabel}</label>
           <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autofocus required
-            placeholder="${urlPlaceholder}" maxlength="${MAX_URL_LENGTH}" value="${esc(state.rawUrl || '')}">
+            placeholder="${urlPlaceholder}" maxlength="${MAX_URL_LENGTH}" value="${esc(state.rawUrl || '')}"${invalid('url')}>
           <label class="sr" for="name">${nameLabel}</label>
           <div class="namef">
             <span class="pre" aria-hidden="true"><bdi>${esc(url.host)}/</bdi></span>
             <input id="name" name="name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"
-              placeholder="${namePlaceholder}" maxlength="60" value="${esc(state.name || '')}">
+              placeholder="${namePlaceholder}" maxlength="60" value="${esc(state.name || '')}"${invalid('name')}>
           </div>
           <button class="primary" type="submit">${submitLabel}</button>
         </form>
@@ -1099,7 +1103,10 @@ async function homePage(request, env, url, state = {}, vi = false) {
   });
 }
 
-// The collapsed QR block on the result card. No script: details/summary only.
+// The collapsed QR block on the result card, beside Copy link. No script:
+// details/summary only. On wide cards the open panel sits in a slot kept free
+// on the card's right, so opening it changes no height; on phones it opens
+// below the buttons.
 function qrBox(code, url, vi) {
   const label = `${vi ? 'Mã QR cho' : 'QR code for'} ${url.host}/${code}`;
   return `<details class="qrbox">
@@ -5761,18 +5768,29 @@ body.consent main.approve-wrap{flex:1 0 auto;display:flex;align-items:center;ali
 .hero h1{font-size:48px;line-height:1.08;text-wrap:balance}
 .hl{color:var(--accent-text)}
 .lede{margin-top:14px;color:var(--muted)}
-.create{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;margin-top:22px}
+.create{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"url url" "name go";gap:10px;margin-top:24px}
 input[type=text]{display:block;width:100%;min-width:0;height:48px;padding:0 18px;font:400 14px var(--ui);color:var(--ink);background:var(--paper);border:0;border-radius:16px}
 input::placeholder{color:var(--muted);opacity:1}
-#url{height:58px;font-size:16px;border:2px solid var(--ink)}
-.namef{display:flex;align-items:center;width:100%;margin-top:10px;padding-left:18px;border-radius:16px;background:var(--paper)}
-.namef:focus-within{outline:3px solid var(--ink);outline-offset:2px}
-.namef .pre{flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;font:700 14px var(--mono);color:var(--muted)}
-.namef input{flex:1 1 7em;width:0;min-width:7em;padding:0 18px 0 1px;background:none;font:700 14px var(--mono)}
-.namef input::placeholder{font-weight:400}
-.namef input:focus-visible{outline:0}
-.create .primary{margin-top:14px}
-.error{margin-top:14px;font-size:14px;font-weight:500;color:var(--danger)}
+/* The create form is one system: every control is 56px tall with a 16px
+   radius and a 2px border, and both fields use Inter at 16px (16px also keeps
+   iOS from zooming in). The URL field is the hero: an ink border. The name is
+   secondary: a quiet border and a fixed "linki.ing/" prefix. Focus is the same
+   blue ring everywhere; a mistake turns the field's border red. Monospace is
+   kept for short links that exist (result card, chips), not for typing. */
+.create #url,.namef{height:56px;border:2px solid var(--line);border-radius:16px;background:var(--paper);transition:border-color 120ms ease-out,box-shadow 120ms ease-out}
+.create #url{grid-area:url;padding:0 16px;font:500 16px/1 var(--ui);border-color:var(--ink)}
+.namef{grid-area:name;display:flex;align-items:center;min-width:0;padding-left:16px;cursor:text}
+.namef:hover{border-color:var(--zero)}
+.namef .pre{flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;font:600 16px/1 var(--ui);color:var(--ink)}
+.namef input[type=text]{flex:1 1 7em;width:0;min-width:7em;height:100%;padding:0 10px 0 0;border-radius:0;background:none;font:500 16px/1 var(--ui)}
+.create #url:focus,.namef:focus-within{border-color:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent);outline:0}
+.namef input:focus,.namef input:focus-visible{outline:0}
+.create input::placeholder{font-size:15px;letter-spacing:-.01em}
+.create #url[aria-invalid=true],.namef:has(input[aria-invalid=true]){border-color:var(--danger)}
+.create #url[aria-invalid=true]:focus,.namef:has(input[aria-invalid=true]):focus-within{box-shadow:0 0 0 4px color-mix(in srgb,var(--danger) 20%,transparent)}
+.create .primary{grid-area:go;height:56px;padding:0 26px;border-radius:16px;font-size:16px}
+.create .primary:focus-visible{outline:0;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 35%,transparent)}
+.error{margin-top:12px;font-size:14px;font-weight:500;color:var(--danger)}
 
 /* buttons */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:600 15px/1 var(--ui);border-radius:999px;cursor:pointer;white-space:nowrap;text-decoration:none}
@@ -5786,6 +5804,11 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .rc::after{content:"";position:absolute;right:-40px;bottom:-40px;width:170px;height:170px;border-radius:40px;background:var(--pink);transform:rotate(18deg)}
 .rc::before{content:"";position:absolute;right:70px;bottom:-60px;width:110px;height:110px;border-radius:50%;background:var(--mustard)}
 .rc>*{position:relative;z-index:1}
+.rc:not(.pv)::after,.rc:not(.pv)::before{transition:bottom 320ms cubic-bezier(.2,.7,.2,1)}
+.rc:has(.qrbox[open])::after{bottom:-260px}
+.rc:has(.qrbox[open])::before{bottom:-200px}
+/* On the preview card the mustard dot sat under "lượt click"; it sits lower now. */
+.pv::before{bottom:-84px}
 .rc :focus-visible{outline-color:var(--on-accent)}
 .cap{font-size:13px;font-weight:600}
 .rn{display:flex;align-items:center;margin-top:14px;padding:6px 6px 6px 16px;border-radius:14px;background:#FFFFFF;color:#1E2330;font:700 22px/1.2 var(--mono);cursor:text}
@@ -5805,28 +5828,43 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .rn .sv:disabled{opacity:.6;cursor:default}
 .rnmsg{margin-top:8px;font-size:13px;font-weight:600;color:var(--danger)}
 .rc .rnmsg{align-self:flex-start;padding:8px 12px;border-radius:10px;background:var(--pink);color:var(--on-pink)}
-.go{max-width:70%;margin-top:12px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tk{max-width:70%;margin:8px 0 14px;font-size:13px;font-weight:600}
+.go{max-width:100%;margin-top:12px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk{max-width:100%;margin:10px 0 0;font-size:13px;font-weight:600}
 .sp{flex:none;width:14px;height:14px;fill:none;stroke:var(--maroon);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .mcpf{display:flex;align-items:center;gap:12px;margin-top:8px;padding-top:14px;border-top:1px dashed var(--line);font-size:13px;line-height:1.4;color:var(--muted)}
 .mcpf .ic{width:30px;height:30px;border-radius:9px;background:var(--paper)}
 .mcpf .ic svg{width:15px;height:15px}
 .mcpf p{flex:1 1 0;min-width:0}
 .mcpf strong{color:var(--ink);font-weight:600}
-.cl{align-self:flex-start;height:44px;margin-top:auto;padding:0 22px;border:0;background:#FFFFFF;color:#1E2330;font-weight:700}
+/* Result card. One block: the short link, where it goes, then one action row
+   (the copy button is the main one, the QR toggle its peer). Wide cards keep a slot on
+   the right (--slot) for the open QR, so opening it moves nothing; when it is
+   closed the pink and mustard shapes sit below that slot, never under text. */
+.rc:not(.pv){--slot:140px;min-height:308px;padding-right:calc(26px + var(--slot) + 24px)}
+:lang(vi) .rc:not(.pv){min-height:326px}
+.rc:not(.pv) .rn{font-size:20px}
+.rc .acts{position:static;display:flow-root;margin-top:20px}
+.acts>.cl,.qrbox>summary{position:relative;z-index:1;height:48px;border-radius:14px;font:700 15px/1 var(--ui)}
+.cl{float:left;margin-right:8px;padding:0 22px;border:0;background:#FFFFFF;color:#1E2330}
 .rc .copied{background:var(--pink);color:var(--on-pink)}
-/* QR code: a text control under Copy, closed until asked for. No script. */
-.qrbox{align-self:flex-start;max-width:100%;margin-top:10px}
-.qrbox summary{display:inline-flex;align-items:center;min-height:44px;font-weight:700;font-size:15px;cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
+.qrbox summary{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 16px 0 18px;border:2px solid rgba(255,255,255,.55);color:#FFFFFF;cursor:pointer;list-style:none;white-space:nowrap;user-select:none}
 .qrbox summary::-webkit-details-marker{display:none}
 .qrbox summary::marker{content:""}
-.qrbox .qrprev{display:grid;justify-items:start;gap:12px;margin-top:4px}
-.qrbox svg{display:block;width:160px;height:160px;border-radius:12px;background:#FFFFFF}
-.qract{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
-.qr-dl{display:inline-flex;align-items:center;height:38px;padding:0 18px;border-radius:999px;background:#FFFFFF;color:#1E2330;font-weight:700;font-size:14px;text-decoration:none}
-.qr-svg{display:inline-flex;align-items:center;min-height:38px;font-size:14px;font-weight:600}
-.rc .qr-svg{color:inherit}
-.qrcap{max-width:70%;font-size:13px;white-space:normal}
+.qrbox summary::after{content:"";width:7px;height:7px;margin-top:-3px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.qrbox summary:hover{border-color:#FFFFFF}
+.qrbox[open] summary{border-color:#FFFFFF;background:rgba(255,255,255,.16)}
+.qrbox[open] summary::after{margin-top:3px;transform:rotate(-135deg)}
+.qrbox summary:focus-visible{outline:3px solid #FFFFFF;outline-offset:2px}
+.qrbox .qrprev{position:absolute;z-index:1;top:26px;right:26px;width:var(--slot);display:grid;gap:10px}
+.qrbox svg{display:block;width:100%;height:auto;aspect-ratio:1;border-radius:14px;background:#FFFFFF}
+/* The PNG and SVG links are one segmented control under the code. */
+.qract{display:flex;height:44px;border-radius:12px;overflow:hidden}
+.qract a{display:inline-flex;align-items:center;justify-content:center;font:700 13px/1 var(--ui);text-decoration:none}
+.qr-dl{flex:1 1 auto;padding:0 12px;background:#FFFFFF;color:#1E2330}
+.qr-svg{flex:none;width:48px;border-left:1px solid #D6DEF0;background:#FFFFFF;color:#2665D6}
+.qract a:hover{background:#EEF3FF}
+.qract a:focus-visible{outline-offset:-3px}
+.qrcap{font-size:12px;line-height:1.4;opacity:.85;text-wrap:pretty}
 .pv{min-width:0}
 .pv .ex{align-self:flex-start;max-width:100%;min-width:0;margin-top:14px;padding:12px 16px;border-radius:999px;background:#fff;color:#1E2330;font:700 22px/1.2 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv .foot{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin-top:auto;align-self:flex-start;max-width:100%;min-width:0}
@@ -5917,10 +5955,11 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .qrcard .qrprev{flex:none}
 .qrcard svg{display:block;width:128px;height:128px;border-radius:10px;background:#FFFFFF}
 .qrcard h2{font-size:22px;letter-spacing:0}
-.qrcard p{margin-top:6px;font-size:14px;color:var(--muted)}
-.qrcard .qract{margin-top:12px}
-.qrcard .qr-dl{background:var(--ink);color:var(--on-ink)}
-.qrcard .qr-svg{color:var(--ink)}
+.qrcard p{margin-top:6px;font-size:13px;color:var(--muted)}
+.qrcard .qract{display:inline-flex;margin-top:14px}
+.qrcard .qr-dl{padding:0 22px;background:var(--ink);color:var(--on-ink)}
+.qrcard .qr-svg{border-left-color:color-mix(in srgb,var(--on-ink) 28%,transparent);background:var(--ink);color:var(--on-ink)}
+.qrcard .qract a:hover{background:color-mix(in srgb,var(--ink) 86%,var(--surface))}
 /* Four stats of 58px numbers need the width. Below it they sit 2 by 2. */
 @media (max-width:820px){.stats.with-qr{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
@@ -5971,6 +6010,21 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .pv .n{font-size:22px}
 }
 
+/* A made link needs a wide card: side by side from 1060px, stacked below. */
+@media (min-width:1060px){.hero.has{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}}
+@media (max-width:1059px){.hero.has{grid-template-columns:minmax(0,1fr)}}
+/* Beside the preview card the form column is too narrow for name and button on one row. */
+@media (max-width:899px){.hero:not(.has) .create{grid-template-columns:minmax(0,1fr);grid-template-areas:"url" "name" "go"}}
+/* Phones: no slot. The copy button and QR toggle share the row; the QR opens below them. */
+@media (max-width:599px){
+  .rc:not(.pv),:lang(vi) .rc:not(.pv){min-height:0;padding-right:26px;justify-content:flex-start}
+  .rc .acts{margin-top:18px}
+  .acts>.cl{width:calc(100% - 128px)}
+  .qrbox summary{width:120px;padding:0 12px}
+  .qrbox .qrprev{position:static;width:auto;clear:left;grid-template-columns:132px minmax(0,1fr);align-content:start;gap:10px 14px;padding-top:14px}
+  .qrbox svg{grid-row:span 2}
+}
+
 @media (max-width:640px){
   .links{margin:0 -8px}
   .links li{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"link count" "btns btns";gap:10px 12px;padding:12px 8px}
@@ -5993,9 +6047,11 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .hero h1{font-size:38px}
   h1{font-size:30px}
   .lede{font-size:15px}
-  .create{justify-items:stretch}
-  .rc{min-height:0;padding:20px}
-  .rc::after{width:96px;height:96px;border-radius:24px;right:-36px;top:-36px;bottom:auto}
+  .create{grid-template-columns:minmax(0,1fr);grid-template-areas:"url" "name" "go"}
+  .rc,.rc:not(.pv){min-height:0;padding:20px}
+  .namef{padding-left:14px}
+  .namef input[type=text]{padding-right:8px}
+  .rc::after{width:80px;height:80px;border-radius:20px;right:-34px;top:-44px;bottom:auto}
   .rc::before{display:none}
   .rc .rn{font-size:18px}
   .rc .rn.long{font-size:15px}
@@ -6003,7 +6059,6 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .go,.tk,.qrcap{max-width:100%}
   .mcpf{flex-wrap:wrap}
   .mcpf .secondary{flex:1 1 100%}
-  .cl{align-self:stretch;margin-top:18px}
   .secondary{height:44px}
   .sectionhead{margin-top:30px}
   .dtop{flex-direction:column;align-items:stretch;gap:16px}
