@@ -5,6 +5,8 @@
 -- the columns migrations/0006_traffic.sql adds to an existing database.
 -- clicks.src matches migrations/0008_qr_src.sql: NULL for an ordinary click,
 -- 'qr' for a QR scan (/q/<code>).
+-- dest_host, safety_* and the safety tables at the bottom match
+-- migrations/0009_safety.sql. links.status is 'active', 'blocked' or 'review'.
 
 CREATE TABLE IF NOT EXISTS links (
   code         TEXT PRIMARY KEY,
@@ -17,8 +19,14 @@ CREATE TABLE IF NOT EXISTS links (
   creator_hash TEXT,
   unique_count INTEGER NOT NULL DEFAULT 0,
   created_via  TEXT,
-  traffic      TEXT
+  traffic      TEXT,
+  dest_host         TEXT,
+  safety_category   TEXT,
+  safety_source     TEXT,
+  safety_checked_at INTEGER
 );
+CREATE INDEX IF NOT EXISTS idx_links_dest_host ON links (dest_host);
+CREATE INDEX IF NOT EXISTS idx_links_safety_due ON links (safety_checked_at);
 CREATE INDEX IF NOT EXISTS idx_links_owner ON links (owner_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_links_creator ON links (creator_hash, created_at);
 
@@ -139,3 +147,51 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_owner ON oauth_tokens (owner_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_grant ON oauth_tokens (grant_id);
+
+-- Linki Safety. Matches migrations/0009_safety.sql. Rows are never deleted.
+
+-- Admin decisions per host. Rows are updated, never deleted.
+CREATE TABLE IF NOT EXISTS safety_domains (
+  host       TEXT PRIMARY KEY,
+  verdict    TEXT NOT NULL CHECK (verdict IN ('block', 'allow', 'review')),
+  category   TEXT,
+  source     TEXT NOT NULL,
+  note       TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- Public reports and appeals: the review queue.
+CREATE TABLE IF NOT EXISTS abuse_reports (
+  id              INTEGER PRIMARY KEY,
+  created_at      INTEGER NOT NULL,
+  kind            TEXT NOT NULL CHECK (kind IN ('report', 'appeal')),
+  code            TEXT,
+  host            TEXT,
+  reason          TEXT NOT NULL,
+  note            TEXT,
+  reporter_hash   TEXT NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'blocked', 'dismissed', 'allowed')),
+  resolved_at     INTEGER,
+  resolution_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_abuse_reports_status ON abuse_reports (status, created_at);
+CREATE INDEX IF NOT EXISTS idx_abuse_reports_code ON abuse_reports (code);
+
+-- Audit trail and transparency counters. Stores the host, never the full URL.
+-- detail is the matched signal (a list name, a token, a DNS answer), so a
+-- refusal can be explained and shadow-mode signals reviewed.
+CREATE TABLE IF NOT EXISTS safety_events (
+  id           INTEGER PRIMARY KEY,
+  ts           INTEGER NOT NULL,
+  event        TEXT NOT NULL,
+  via          TEXT,
+  code         TEXT,
+  host         TEXT,
+  category     TEXT,
+  source       TEXT,
+  creator_hash TEXT,
+  detail       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_safety_events_ts ON safety_events (ts);
+CREATE INDEX IF NOT EXISTS idx_safety_events_creator ON safety_events (creator_hash, ts);

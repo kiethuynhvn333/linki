@@ -28,6 +28,7 @@ Google Analytics loads on Linki's own pages from `GA_ID` at the top of `src/inde
 - Sharing a Linki page, including the homepage with a query string, shows a preview card. The graphic is `/og.png` (1200×630). `og:url` and the canonical URL stay on the homepage without the query. Rebuild the PNGs with `./scripts/render-og.sh` after editing `assets/og.svg`.
 - The home hero is animated: the click count ticks up, the shapes in the blue card float and follow the mouse, and example chips scroll under it. All of it stops under `prefers-reduced-motion`.
 - Under the hero, the homepage lists what Linki offers in four short points (`USPS` in `src/index.js`).
+- Linki refuses short links to gambling, adult, phishing and scam sites, and turns off links that turn bad later (a 403 page, no redirect). The check runs when a link is made and in the daily cron, never on a click. It uses bundled lists, a short word list and Cloudflare's family DNS, and fails open if DNS is slow. `SAFETY_MODE` (`enforce`, `log`, `off`) and `SAFETY_WEAK` (`log`, `review`) in `wrangler.toml` control it. `node scripts/safety-check.mjs <host>` explains a verdict offline. `migrations/0009_safety.sql` adds the columns and tables.
 
 ## Use Linki from an AI agent (MCP)
 
@@ -127,9 +128,10 @@ To try it locally, put a throwaway `REVIEW_KEY` in `.dev.vars` (that file stays 
 
 ## Files
 - `src/index.js`: the whole app (routes, HTML, CSS, favicon, MCP).
+- `src/safety.js`, `src/safety-terms.js`, `src/bloom.js`: the safety gate, its word and domain lists, and the Bloom filter reader. `src/safety-lists.bin` is built by `node scripts/build-safety-lists.mjs` from the Blocklist Project lists at a pinned commit.
 - `assets/`: the share image (`og.svg`, `og.png`), the PNG icons, and the Bricolage Grotesque subset used to draw the wordmark. `scripts/render-og.sh` rebuilds the PNGs.
 - `migrations/`: the D1 tables, applied in order by `wrangler d1 migrations apply`. `schema.sql` is the same tables, written so it can be applied more than once.
-- `test/app.test.js`: end-to-end tests.
+- `test/app.test.js`: end-to-end tests. `test/safety.test.js`: unit tests for the safety gate.
 - `wrangler.toml`: Worker, custom domains, daily cron, logs, and database config.
 - `CHANGES.md`: notes on the current design.
 

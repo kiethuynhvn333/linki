@@ -16,8 +16,17 @@ const ORIGIN = 'https://linki.test';
 const MODULE_RULES = [
   { type: 'ESModule', include: ['**/*.js'] },
   { type: 'Data', include: ['**/*.png'], fallthrough: true },
+  { type: 'Data', include: ['**/*.bin'], fallthrough: true },
   { type: 'Text', include: ['**/*.svg'], fallthrough: true },
 ];
+// No test reaches the network. The safety gate's DNS question fails at once
+// here, which is the fail-open path. Tests that need a DNS answer use their
+// own Miniflare with intercepts (see safetyWorker).
+function offlineFetch() {
+  const mock = createFetchMock();
+  mock.disableNetConnect();
+  return mock;
+}
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
 // Miniflare stamps every request with a cached cloud network (Amazon, in this
 // environment) unless the test passes its own cf. A home ISP keeps the suite
@@ -50,6 +59,7 @@ before(async () => {
     compatibilityDate: '2025-01-01',
     d1Databases: { DB: 'linki-test' },
     bindings: { HASH_SECRET: 'test-secret' },
+    fetchMock: offlineFetch(),
   });
   db = await mf.getD1Database('DB');
   await applyMigrations(db);
@@ -60,6 +70,7 @@ before(async () => {
     compatibilityDate: '2025-01-01',
     d1Databases: { DB: 'linki-review-test' },
     bindings: { HASH_SECRET: 'test-secret', REVIEW_KEY, NOINDEX: '1' },
+    fetchMock: offlineFetch(),
   });
   reviewDb = await reviewMf.getD1Database('DB');
   await applyMigrations(reviewDb);
@@ -219,7 +230,7 @@ function sha(text) {
 
 // A Worker with its own database, so UNLIMITED_OWNERS can be set without
 // changing the suite's main Worker, which leaves that secret unset.
-async function withWorker(bindings, run) {
+async function withWorker(bindings, run, fetchMock = offlineFetch()) {
   const worker = new Miniflare({
     modules: true,
     scriptPath: `${ROOT}src/index.js`,
@@ -227,6 +238,7 @@ async function withWorker(bindings, run) {
     compatibilityDate: '2025-01-01',
     d1Databases: { DB: `linki-extra-${++ipCounter}` },
     bindings: { HASH_SECRET: 'test-secret', ...bindings },
+    fetchMock,
   });
   try {
     const database = await worker.getD1Database('DB');
@@ -1085,6 +1097,7 @@ test('a staging copy (NOINDEX set) tells search engines to stay away', async () 
     compatibilityDate: '2025-01-01',
     d1Databases: { DB: 'linki-staging-test' },
     bindings: { HASH_SECRET: 'test-secret', NOINDEX: '1' },
+    fetchMock: offlineFetch(),
   });
   try {
     for (const path of ['/robots.txt', '/favicon.svg', '/nothing/here/at/all']) {
@@ -3960,7 +3973,9 @@ test('the connector returns QR codes for any live link, and reports qr_scans', a
   assert.deepEqual(tool.inputSchema.required, ['slug']);
   const create = tools.find((t) => t.name === 'create_link');
   assert.ok(create.outputSchema.properties.qr_png_url && create.outputSchema.properties.qr_svg_url);
-  assert.deepEqual(create.outputSchema.required, ['slug', 'short_url', 'destination']);
+  // A created link has slug, short_url and destination. A safety refusal
+  // (isError) has error, category and message instead.
+  assert.deepEqual(create.outputSchema.anyOf[0].required, ['slug', 'short_url', 'destination']);
   for (const name of ['link_report', 'clicks_summary']) {
     assert.ok(tools.find((t) => t.name === name).outputSchema.properties.qr_scans, name);
   }
@@ -4242,4 +4257,456 @@ test('the recent list is one section, and Your links has an empty state for no l
 
   const empty = visibleBody(await (await request('/links')).text());
   assert.match(empty, /<div class="empty"><p>No links yet<\/p><a class="button primary" href="\/">Create your first link<\/a><\/div>/);
+});
+
+// ---------- safety gate (PR A) ----------
+
+const SAFETY_EN = {
+  gambling: "Linki doesn't create short links to online gambling or betting sites. In Vietnam, online gambling is illegal.",
+  adult: "Linki doesn't create short links to adult (18+) sites.",
+  unsafe: "This address looks unsafe (phishing, scam or malware), so Linki can't shorten it.",
+  shortener: 'This is already a short link. Paste the original address so Linki can check where it goes.',
+  ip_address: "Links to a bare IP address aren't supported. Use the site's name instead.",
+  strikes: 'Too many blocked links from this connection. Try again tomorrow.',
+};
+
+function htmlText(text) {
+  return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+}
+
+function refuse(url, { ip = freshIp(), lang, worker } = {}) {
+  const fields = lang ? { url, lang } : { url };
+  if (worker) return workerPost(worker, fields, { ip });
+  return post('/create', fields, { headers: { 'CF-Connecting-IP': ip } });
+}
+
+// A DNS-over-HTTPS mock for Cloudflare's resolvers. answers maps
+// "family host" or "security host" to a JSON body, an HTTP status, or
+// { delay } for a slow answer. Anything else is not answered (no network).
+function dnsMock(answers) {
+  const mock = offlineFetch();
+  for (const [key, answer] of Object.entries(answers)) {
+    const [resolver, host] = key.split(' ');
+    const scope = mock
+      .get(`https://${resolver}.cloudflare-dns.com`)
+      .intercept({ path: new RegExp(`^/dns-query\\?name=${host.replace(/\./g, '\\.')}&type=A$`) });
+    if (typeof answer === 'number') scope.reply(answer, 'error').persist();
+    else if (answer.delay) scope.reply(200, { Status: 0, Answer: [{ type: 1, data: '1.2.3.4' }] }).delay(answer.delay).persist();
+    else scope.reply(200, answer, { headers: { 'content-type': 'application/dns-json' } }).persist();
+  }
+  return mock;
+}
+const DNS_FILTERED = { Status: 0, Answer: [{ name: 'x', type: 1, TTL: 60, data: '0.0.0.0' }], Comment: ['EDE(17): Filtered'] };
+const DNS_CLEAN = { Status: 0, Answer: [{ name: 'x', type: 1, TTL: 60, data: '93.184.215.14' }] };
+
+test('A1: every bad sentinel is refused with 422 and its reason, and nothing is stored', async () => {
+  const cases = { gambling: SAFETY_EN.gambling, adult: SAFETY_EN.adult, phishing: SAFETY_EN.unsafe, malware: SAFETY_EN.unsafe };
+  for (const [name, copy] of Object.entries(cases)) {
+    const res = await refuse(`https://${name}.safetytest.example/x`);
+    assert.equal(res.status, 422, name);
+    const html = htmlText(await res.text());
+    assert.ok(html.includes(copy), name);
+    assert.match(html, /<p class="appeal"><a href="https:\/\/github\.com\/kiethuynhvn333\/linki\/issues\/new\?title=Blocked%20by%20mistake" rel="noopener">Think this is a mistake\? Tell us\.<\/a><\/p>/);
+    assert.match(html, /id="url"[^>]*aria-invalid="true"/);
+    assert.equal(res.headers.get('Location'), null);
+  }
+  assert.equal(await count("SELECT COUNT(*) AS n FROM links WHERE dest_host LIKE '%safetytest.example' AND dest_host != 'ok.safetytest.example'"), 0);
+  const { results } = await db
+    .prepare("SELECT host, category, source, via FROM safety_events WHERE event = 'create_blocked' AND host IN ('gambling.safetytest.example', 'adult.safetytest.example', 'phishing.safetytest.example', 'malware.safetytest.example')")
+    .all();
+  assert.deepEqual(new Set(results.map((r) => `${r.host} ${r.category} ${r.source} ${r.via}`)), new Set([
+    'gambling.safetytest.example gambling sentinel web',
+    'adult.safetytest.example adult sentinel web',
+    'phishing.safetytest.example phishing sentinel web',
+    'malware.safetytest.example malware sentinel web',
+  ]));
+  // The host is kept, never the full URL.
+  assert.equal(await count("SELECT COUNT(*) AS n FROM safety_events WHERE detail LIKE '%/x%' OR host LIKE '%/%'"), 0);
+});
+
+test('A1 on /vi: the refusal and the appeal line are Vietnamese', async () => {
+  const res = await refuse('https://gambling.safetytest.example/', { lang: 'vi' });
+  assert.equal(res.status, 422);
+  const html = await res.text();
+  assert.match(html, /Linki không tạo link rút gọn cho các trang cá cược, cá độ hay đánh bạc trực tuyến\. Tại Việt Nam, đánh bạc trực tuyến là bất hợp pháp\./);
+  assert.match(html, /Bạn nghĩ đây là nhầm lẫn\? Báo cho chúng tôi\./);
+  assert.doesNotMatch(html, /online gambling|Think this is a mistake/);
+  for (const [url, copy] of [
+    ['https://bit.ly/abc', 'Đây đã là link rút gọn. Hãy dán địa chỉ gốc để Linki kiểm tra link dẫn đến đâu.'],
+    ['http://8.8.8.8/', 'Link dùng địa chỉ IP không được hỗ trợ. Hãy dùng tên trang web.'],
+    ['https://adult.safetytest.example/', 'Linki không tạo link rút gọn cho các trang nội dung người lớn (18+).'],
+    ['https://phishing.safetytest.example/', 'Địa chỉ này có dấu hiệu không an toàn (lừa đảo, giả mạo hoặc mã độc) nên Linki không thể rút gọn.'],
+  ]) {
+    const vi = await refuse(url, { lang: 'vi' });
+    assert.equal(vi.status, 422, url);
+    assert.ok((await vi.text()).includes(copy), url);
+  }
+});
+
+test('A2: a clean sentinel is created with its host and check time', async () => {
+  const { code, location } = await createLink({ url: 'https://ok.safetytest.example/' });
+  assert.match(location, /^\/\?new=/);
+  const row = await db.prepare('SELECT dest_host, status, safety_checked_at, safety_category FROM links WHERE code = ?').bind(code).first();
+  assert.equal(row.dest_host, 'ok.safetytest.example');
+  assert.equal(row.status, 'active');
+  assert.equal(row.safety_category, null);
+  assert.ok(row.safety_checked_at > 0, 'a sentinel needs no DNS, so the check is complete');
+  const www = await createLink({ url: 'https://WWW.Example.COM./Page' });
+  assert.equal((await db.prepare('SELECT dest_host FROM links WHERE code = ?').bind(www.code).first()).dest_host, 'example.com');
+});
+
+test('A6: when the DNS check cannot answer, the link is made and left for the daily check', async () => {
+  // The suite has no network, so the DNS question fails at once: fail open.
+  const { code } = await createLink({ url: 'https://unknown-honest-site.net/page' });
+  const row = await db.prepare('SELECT status, safety_checked_at FROM links WHERE code = ?').bind(code).first();
+  assert.deepEqual({ ...row }, { status: 'active', safety_checked_at: null });
+});
+
+test('A3: the connector refuses with a structured error an agent can explain', async () => {
+  const { cookie } = await createLink();
+  const token = setCookies(await request('/links', { cookie })).mcp.value;
+  const res = await mf.dispatchFetch(`${ORIGIN}/mcp/${token}`, {
+    method: 'POST',
+    cf: HOME_CF,
+    headers: { 'User-Agent': BROWSER_UA, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_link', arguments: { url: 'https://gambling.safetytest.example/' } } }),
+  });
+  const raw = await res.text();
+  assert.equal((raw.match(/"blocked_destination"/g) || []).length >= 1, true);
+  const result = JSON.parse(raw).result;
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.structuredContent, {
+    error: 'blocked_destination',
+    category: 'gambling',
+    message: SAFETY_EN.gambling,
+    message_vi: 'Linki không tạo link rút gọn cho các trang cá cược, cá độ hay đánh bạc trực tuyến. Tại Việt Nam, đánh bạc trực tuyến là bất hợp pháp.',
+    appeal_url: 'https://github.com/kiethuynhvn333/linki/issues/new?title=Blocked%20by%20mistake',
+  });
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  // The UTM path checks the destination first, and refuses the same way.
+  const tagged = await toolCall(token, 'create_link', { url: 'https://bit.ly/abc', utm_source: 'threads' });
+  assert.equal(tagged.isError, true);
+  assert.equal(tagged.structuredContent.category, 'shortener');
+  const ip = await toolCall(token, 'create_link', { url: 'http://192.168.1.1/' });
+  assert.equal(ip.structuredContent.category, 'ip_address');
+  // The tool says what it checks and that it never opens the page.
+  const { json } = await rpc(token, 'tools/list', {});
+  const create = json.result.tools.find((t) => t.name === 'create_link');
+  assert.match(create.description, /blocked_destination/);
+  assert.match(create.description, /never opens the destination page/);
+  assert.deepEqual(create.outputSchema.anyOf, [{ required: ['slug', 'short_url', 'destination'] }, { required: ['error', 'category', 'message'] }]);
+});
+
+test('A4: IP addresses, private or public, and other short-link services are refused', async () => {
+  const ip = freshIp();
+  for (const url of ['http://127.0.0.1/', 'http://192.168.1.1/', 'http://8.8.8.8/', 'http://2130706433/', 'http://0x7f.0.0.1/', 'http://[::1]/']) {
+    const res = await refuse(url, { ip });
+    assert.equal(res.status, 422, url);
+    assert.ok(htmlText(await res.text()).includes(SAFETY_EN.ip_address), url);
+  }
+  for (const url of ['https://bit.ly/abc', 'https://tinyurl.com/abc', 't.co/x', 'https://www.rebrand.ly/x']) {
+    const res = await refuse(url, { ip });
+    assert.equal(res.status, 422, url);
+    assert.ok(htmlText(await res.text()).includes(SAFETY_EN.shortener), url);
+  }
+  const lookalike = await refuse('https://xn--pypal-4ve.com/login', { ip });
+  assert.equal(lookalike.status, 422);
+  assert.match(htmlText(await lookalike.text()), /mixes letters from different alphabets/);
+  // L0 refusals are input checks, not strikes: the same address can still create.
+  assert.equal((await post('/create', { url: 'https://example.com/after-l0' }, { headers: { 'CF-Connecting-IP': ip } })).status, 303);
+});
+
+test('A5: a clean host with a bad URL in its query is refused', async () => {
+  for (const url of [
+    'https://ok.safetytest.example/r?u=https%3A%2F%2Fgambling.safetytest.example%2F',
+    'https://www.google.com/url?q=https://fb88.com/',
+    'https://ok.safetytest.example/r?next=https%253A%252F%252Fadult.safetytest.example',
+  ]) {
+    const res = await refuse(url);
+    assert.equal(res.status, 422, url);
+  }
+  const row = await db.prepare("SELECT host, detail FROM safety_events WHERE event = 'create_blocked' AND host = 'fb88.com' ORDER BY id DESC").first();
+  assert.equal(row.detail, 'embedded list:fb88.com');
+});
+
+test('A7: the bundled lists refuse listed gambling brands at creation', async () => {
+  for (const host of ['fb88.com', 'w88.com', 'bong88.com', 'm.bet365.com']) {
+    const res = await refuse(`https://${host}/`);
+    assert.equal(res.status, 422, host);
+    assert.ok(htmlText(await res.text()).includes(SAFETY_EN.gambling), host);
+  }
+  for (const host of ['bongdaplus.vn', 'vietlott.vn', 'essex.ac.uk', 'alphabet.com']) {
+    assert.equal((await post('/create', { url: `https://${host}/` }, { headers: { 'CF-Connecting-IP': freshIp() } })).status, 303, host);
+  }
+});
+
+test('A1 from one address: test sentinels are recorded but are never strikes', async () => {
+  const ip = freshIp();
+  for (let i = 0; i < 2; i++) {
+    for (const name of ['gambling', 'adult', 'phishing', 'malware']) {
+      assert.equal((await refuse(`https://${name}.safetytest.example/x`, { ip })).status, 422, name);
+    }
+  }
+  assert.equal((await post('/create', { url: 'https://ok.safetytest.example/' }, { headers: { 'CF-Connecting-IP': ip } })).status, 303);
+});
+
+test('A14: three refused links in 24 hours stop that address, even for a clean link', async () => {
+  const ip = freshIp();
+  for (const host of ['fb88.com', 'w88.com', 'bong88.com']) assert.equal((await refuse(`https://${host}/`, { ip })).status, 422);
+  const blocked = await post('/create', { url: 'https://example.com/clean' }, { headers: { 'CF-Connecting-IP': ip } });
+  assert.equal(blocked.status, 429);
+  assert.ok(htmlText(await blocked.text()).includes(SAFETY_EN.strikes));
+  const vi = await post('/create', { url: 'https://example.com/clean', lang: 'vi' }, { headers: { 'CF-Connecting-IP': ip } });
+  assert.match(await vi.text(), /Có quá nhiều link bị chặn từ kết nối này\. Vui lòng thử lại vào ngày mai\./);
+  // Another address is not affected, and old strikes expire after 24 hours.
+  assert.equal((await post('/create', { url: 'https://example.com/clean' }, { headers: { 'CF-Connecting-IP': freshIp() } })).status, 303);
+  await db.prepare("UPDATE safety_events SET ts = ts - 90000 WHERE event = 'create_blocked' AND creator_hash = (SELECT creator_hash FROM safety_events WHERE event = 'create_blocked' ORDER BY id DESC LIMIT 1)").run();
+  assert.equal((await post('/create', { url: 'https://example.com/clean' }, { headers: { 'CF-Connecting-IP': ip } })).status, 303);
+});
+
+test('A14 for agents: strikes count per connector and say so in the structured error', async () => {
+  const { cookie } = await createLink();
+  const token = setCookies(await request('/links', { cookie })).mcp.value;
+  for (const host of ['fb88.com', 'nhacaiuytin.com', 'abc.casino']) assert.equal((await toolCall(token, 'create_link', { url: `https://${host}/` })).isError, true);
+  const fourth = await toolCall(token, 'create_link', { url: 'https://example.com/fine' });
+  assert.equal(fourth.isError, true);
+  assert.equal(fourth.structuredContent.error, 'too_many_blocked');
+  assert.equal(fourth.structuredContent.message, SAFETY_EN.strikes);
+});
+
+test('A8: a turned-off link shows the blocked page, no destination, no QR and no click', async () => {
+  const { code } = await createLink({ url: 'https://example.com/secret-destination-path' });
+  await db.prepare("UPDATE links SET status = 'blocked', safety_category = 'gambling' WHERE code = ?").bind(code).run();
+  for (const path of [`/${code}`, `/q/${code}`]) {
+    const res = await request(path, { headers: { 'CF-Connecting-IP': freshIp() } });
+    assert.equal(res.status, 403, path);
+    assert.equal(res.headers.get('Location'), null, path);
+    assert.equal(res.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    assert.equal(res.headers.get('Referrer-Policy'), 'no-referrer');
+    const html = htmlText(await res.text());
+    assert.doesNotMatch(html, /secret-destination-path|example\.com/);
+    assert.match(html, /<h1>This link has been turned off\.<\/h1>/);
+    assert.match(html, /may lead to gambling content\. Nothing was opened\./);
+    assert.match(html, /<h2>Link này đã bị tắt\.<\/h2>/);
+    assert.match(html, /có thể dẫn đến nội dung cá cược\./);
+    assert.match(html, /name="robots" content="noindex"/);
+    assert.match(html, new RegExp(`Report this link`));
+  }
+  assert.equal(await count('SELECT COUNT(*) AS n FROM clicks WHERE code = ?', code), 0);
+  assert.equal((await request(`/qr/${code}.png`)).status, 404);
+  assert.equal((await request(`/qr/${code}.svg`)).status, 404);
+  // Vietnamese first when the browser asks for it; an unknown reason says "unsafe".
+  await db.prepare("UPDATE links SET safety_category = NULL WHERE code = ?").bind(code).run();
+  const vi = await request(`/${code}`, { headers: { 'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8' } });
+  const viHtml = htmlText(await vi.text());
+  assert.match(viHtml, /<html lang="vi">/);
+  assert.ok(viHtml.indexOf('Link này đã bị tắt.') < viHtml.indexOf('This link has been turned off.'));
+  assert.match(viHtml, /<h1>Link này đã bị tắt\.<\/h1>/);
+  assert.match(viHtml, /nội dung không an toàn/);
+  assert.match(viHtml, /may lead to unsafe content/);
+  // Any other non-active status keeps the old 410, still with no Location.
+  await db.prepare("UPDATE links SET status = 'review' WHERE code = ?").bind(code).run();
+  const review = await request(`/${code}`);
+  assert.equal(review.status, 410);
+  assert.equal(review.headers.get('Location'), null);
+});
+
+test('the blocked page sends the same security policy as every page', async () => {
+  const { code } = await createLink({ url: 'https://example.com/csp' });
+  await db.prepare("UPDATE links SET status = 'blocked' WHERE code = ?").bind(code).run();
+  const strip = (csp) => csp.replace(/'nonce-[A-Za-z0-9_-]+'/, "'nonce-x'");
+  const home = strip((await request('/')).headers.get('Content-Security-Policy'));
+  assert.equal(strip((await request(`/${code}`)).headers.get('Content-Security-Policy')), home);
+  // The policy on / is exactly what it was before the safety gate.
+  assert.equal(
+    home,
+    "default-src 'none'; script-src 'nonce-x' https://*.googletagmanager.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+  );
+});
+
+test('admin rows win: an allow row beats the lists, and a block row refuses with its category', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  await db.batch([
+    db.prepare("INSERT INTO safety_domains (host, verdict, category, source, note, created_at, updated_at) VALUES ('w88.com', 'allow', NULL, 'admin', 'test', ?, ?)").bind(now, now),
+    db.prepare("INSERT INTO safety_domains (host, verdict, category, source, note, created_at, updated_at) VALUES ('admin-blocked.example', 'block', 'adult', 'admin', 'test', ?, ?)").bind(now, now),
+  ]);
+  const { code } = await createLink({ url: 'https://www.w88.com/' });
+  assert.equal(await goesTo(code), 'https://www.w88.com/');
+  const res = await refuse('https://cdn.admin-blocked.example/x');
+  assert.equal(res.status, 422);
+  assert.ok(htmlText(await res.text()).includes(SAFETY_EN.adult));
+});
+
+test('weak signals are only logged (shadow mode), and the link is made', async () => {
+  const { code } = await createLink({ url: 'https://vip88.club/' });
+  assert.equal((await db.prepare('SELECT status FROM links WHERE code = ?').bind(code).first()).status, 'active');
+  const row = await db.prepare("SELECT category, detail FROM safety_events WHERE event = 'shadow' AND host = 'vip88.club'").first();
+  assert.match(row.detail, /weak tld:club,word:vip \(would review\)/);
+});
+
+test('SAFETY_MODE log records would-be refusals and makes the link; off skips the lists but not L0', async () => {
+  await withWorker({ SAFETY_MODE: 'log' }, async (worker, database) => {
+    const res = await refuse('https://gambling.safetytest.example/', { worker });
+    assert.equal(res.status, 303);
+    const row = await database.prepare("SELECT event, category, detail FROM safety_events WHERE host = 'gambling.safetytest.example'").first();
+    assert.deepEqual([row.event, row.category], ['shadow', 'gambling']);
+    assert.match(row.detail, /would block/);
+  });
+  await withWorker({ SAFETY_MODE: 'off' }, async (worker, database) => {
+    assert.equal((await refuse('https://fb88.com/', { worker })).status, 303);
+    assert.equal((await refuse('https://bit.ly/x', { worker })).status, 422);
+    assert.equal((await database.prepare('SELECT COUNT(*) AS n FROM safety_events').first()).n, 0);
+  });
+});
+
+test('DNS: 1.1.1.3 alone means adult, both resolvers mean malware, and a slow or failed answer fails open', async () => {
+  const mock = dnsMock({
+    'family adult-w.mockdns.net': DNS_FILTERED,
+    'security adult-w.mockdns.net': DNS_CLEAN,
+    'family bad-w.mockdns.net': DNS_FILTERED,
+    'security bad-w.mockdns.net': DNS_FILTERED,
+    'family fine-w.mockdns.net': DNS_CLEAN,
+    'family slow-w.mockdns.net': { delay: 1500 },
+    'family down-w.mockdns.net': 503,
+  });
+  await withWorker({}, async (worker, database) => {
+    const adult = await refuse('https://adult-w.mockdns.net/', { worker });
+    assert.equal(adult.status, 422);
+    assert.ok(htmlText(await adult.text()).includes(SAFETY_EN.adult));
+    const bad = await refuse('https://bad-w.mockdns.net/', { worker });
+    assert.equal(bad.status, 422);
+    assert.ok(htmlText(await bad.text()).includes(SAFETY_EN.unsafe));
+    const events = await database.prepare("SELECT host, category, source, detail FROM safety_events WHERE event = 'create_blocked' ORDER BY id").all();
+    assert.deepEqual(events.results.map((r) => `${r.host} ${r.category} ${r.source} ${r.detail}`), [
+      'adult-w.mockdns.net adult dns dns:family',
+      'bad-w.mockdns.net malware dns dns:security',
+    ]);
+    const checkedAt = async (url) => {
+      const res = await refuse(url, { worker });
+      assert.equal(res.status, 303, url);
+      const code = res.headers.get('Location').match(/new=([a-z0-9-]+)/)[1];
+      return (await database.prepare('SELECT safety_checked_at FROM links WHERE code = ?').bind(code).first()).safety_checked_at;
+    };
+    assert.ok((await checkedAt('https://fine-w.mockdns.net/')) > 0);
+    const started = Date.now();
+    assert.equal(await checkedAt('https://slow-w.mockdns.net/'), null);
+    assert.ok(Date.now() - started < 1400, 'the 700 ms deadline does not wait for the slow resolver');
+    assert.equal(await checkedAt('https://down-w.mockdns.net/'), null);
+  }, mock);
+});
+
+test('the daily job re-checks old links, blocks for the next click, and leaves admin decisions alone', async () => {
+  const mock = dnsMock({
+    'family adult-r.mockdns.net': DNS_FILTERED,
+    'security adult-r.mockdns.net': DNS_CLEAN,
+    'family clean-r.mockdns.net': DNS_CLEAN,
+    'family down-r.mockdns.net': 503,
+  });
+  await withWorker({}, async (worker, database) => {
+    const now = Math.floor(Date.now() / 1000);
+    const rows = [
+      // code, destination, dest_host, safety_source, safety_checked_at
+      ['old-list', 'https://www.fb88.com/promo', null, null, null],
+      ['old-admin', 'https://w88.com/', 'w88.com', 'admin', null],
+      ['old-dns', 'https://adult-r.mockdns.net/', 'adult-r.mockdns.net', null, now - 8 * 86400],
+      ['old-clean', 'https://clean-r.mockdns.net/', 'clean-r.mockdns.net', null, null],
+      ['old-down', 'https://down-r.mockdns.net/', 'down-r.mockdns.net', null, null],
+      ['old-short', 'https://bit.ly/abc', 'bit.ly', null, null],
+      ['old-embed', 'https://shopee.vn/?r=https%3A%2F%2Fbong88.com', 'shopee.vn', null, null],
+      ['fresh-bad', 'https://jun88.club/', 'jun88.club', null, now - 3600],
+    ];
+    await database.batch(rows.map(([code, destination, host, source, checked]) =>
+      database.prepare('INSERT INTO links (code, owner_id, destination, created_at, creator_hash, dest_host, safety_source, safety_checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(code, 'owner-x', destination, now - 30 * 86400, 'creator-x', host, source, checked)
+    ));
+    const runner = await worker.getWorker();
+    await runner.scheduled({ cron: '17 3 * * *' });
+    const state = async (code) => ({ ...(await database.prepare('SELECT status, safety_category, safety_source, dest_host, safety_checked_at FROM links WHERE code = ?').bind(code).first()) });
+    await waitFor(async () => (await state('old-dns')).status === 'blocked', 'DNS re-check blocked the link');
+    assert.deepEqual(await state('old-list'), { status: 'blocked', safety_category: 'gambling', safety_source: 'rescan', dest_host: 'fb88.com', safety_checked_at: (await state('old-list')).safety_checked_at });
+    assert.equal((await state('old-dns')).safety_category, 'adult');
+    assert.equal((await state('old-embed')).status, 'blocked');
+    assert.equal((await state('old-admin')).status, 'active', 'an admin decision is final');
+    assert.equal((await state('fresh-bad')).status, 'active', 'checked within 7 days: not due');
+    assert.equal((await state('old-short')).status, 'active', 'an old link to another shortener is not turned off after the fact');
+    const clean = await state('old-clean');
+    assert.equal(clean.status, 'active');
+    assert.ok(clean.safety_checked_at >= now);
+    assert.equal((await state('old-down')).safety_checked_at, null, 'no DNS answer: still due tomorrow');
+    const events = await database.prepare("SELECT code, host, category, source, via, detail FROM safety_events WHERE event = 'rescan_blocked' ORDER BY code").all();
+    assert.deepEqual(events.results.map((r) => `${r.code} ${r.host} ${r.category} ${r.source} ${r.via} ${r.detail}`), [
+      'old-dns adult-r.mockdns.net adult dns cron dns:family',
+      'old-embed bong88.com gambling list cron embedded list:bong88.com',
+      'old-list fb88.com gambling list cron list:fb88.com',
+    ]);
+    // The next click sees the block.
+    const res = await worker.dispatchFetch(`${ORIGIN}/old-list`, { redirect: 'manual', headers: { 'User-Agent': BROWSER_UA } });
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get('Location'), null);
+  }, mock);
+});
+
+test('the safety migration only adds, matches schema.sql, and schema.sql can run twice', async () => {
+  const migration = readFileSync(`${ROOT}migrations/0009_safety.sql`, 'utf8');
+  const code = migration.replace(/^--.*$/gm, '');
+  assert.doesNotMatch(code, /\b(DROP|DELETE)\b/i);
+  const statements = (sql) => sql.replace(/^--.*$/gm, '').split(';').map((part) => part.trim()).filter(Boolean);
+  for (const statement of statements(code)) {
+    assert.match(statement, /^(ALTER TABLE links ADD COLUMN \w+ (TEXT|INTEGER)|CREATE (TABLE|INDEX) IF NOT EXISTS|UPDATE links SET dest_host = )/, statement.slice(0, 60));
+    if (statement.startsWith('UPDATE')) assert.match(statement, /WHERE dest_host IS NULL/);
+  }
+  const fresh = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response(); } }', compatibilityDate: '2025-01-01', d1Databases: { DB: 'linki-schema-only' } });
+  try {
+    const schemaDb = await fresh.getD1Database('DB');
+    const schema = readFileSync(`${ROOT}schema.sql`, 'utf8');
+    for (let pass = 0; pass < 2; pass++) for (const statement of statements(schema)) await schemaDb.prepare(statement).run();
+    const columns = async (database, table) =>
+      (await database.prepare(`SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info('${table}') ORDER BY name`).all()).results;
+    for (const table of ['links', 'safety_domains', 'abuse_reports', 'safety_events']) {
+      assert.deepEqual(await columns(schemaDb, table), await columns(db, table), table);
+    }
+    const indexes = async (database) =>
+      (await database.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()).results.map((r) => r.name);
+    assert.deepEqual(await indexes(schemaDb), await indexes(db));
+  } finally {
+    await fresh.dispose();
+  }
+});
+
+test('no code path deletes safety rows, and links and clicks keep only their old deletes', () => {
+  const deletes = [];
+  for (const file of ['src/index.js', 'src/safety.js', 'src/bloom.js', 'src/safety-terms.js', 'src/qr.js']) {
+    const text = readFileSync(`${ROOT}${file}`, 'utf8');
+    for (const match of text.matchAll(/DELETE\s+FROM\s+(\w+)/gi)) deletes.push(`${file} ${match[1]}`);
+  }
+  for (const entry of deletes) assert.doesNotMatch(entry, /safety_domains|abuse_reports|safety_events/, entry);
+  // The owner's own delete (links, clicks) and the 400-day click prune existed
+  // before the safety gate. A new delete of links or clicks fails this test.
+  assert.deepEqual(deletes.filter((d) => / (links|clicks)$/.test(d)).sort(), [
+    'src/index.js clicks',
+    'src/index.js clicks',
+    'src/index.js links',
+  ]);
+});
+
+test('safety names are reserved and cannot be claimed as a short link', async () => {
+  for (const name of ['safety', 'report', 'abuse', 'trust', 'blocked', 'preview', 'check']) {
+    const { code } = await createLink({ name });
+    assert.notEqual(code, name);
+    assert.match(code, new RegExp(`^${name}-[a-z2-9]{2}$`));
+  }
+});
+
+test('a renamed link keeps its safety fields, and deleting a blocked link keeps the evidence', async () => {
+  const { code, cookie } = await createLink({ url: 'https://example.com/evidence', name: 'evidence-a' });
+  const renamed = await post(`/links/${code}/rename`, { name: 'evidence-b' }, { cookie });
+  assert.equal(renamed.status, 303);
+  assert.equal((await db.prepare("SELECT dest_host FROM links WHERE code = 'evidence-b'").first()).dest_host, 'example.com');
+  await db.batch([
+    db.prepare("UPDATE links SET status = 'blocked', safety_category = 'gambling', safety_source = 'admin' WHERE code = 'evidence-b'"),
+    db.prepare("INSERT INTO safety_events (ts, event, via, code, host, category, source) VALUES (?, 'admin_block', 'admin', 'evidence-b', 'example.com', 'gambling', 'admin')").bind(Math.floor(Date.now() / 1000)),
+  ]);
+  assert.equal((await post('/links/evidence-b/delete', {}, { cookie })).status, 303);
+  assert.equal(await count("SELECT COUNT(*) AS n FROM links WHERE code = 'evidence-b'"), 0);
+  assert.equal(await count("SELECT COUNT(*) AS n FROM safety_events WHERE code = 'evidence-b'"), 1);
 });

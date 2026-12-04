@@ -7,6 +7,10 @@ import appleTouchIcon from '../assets/apple-touch-icon.png';
 import icon512 from '../assets/icon-512.png';
 import iconSvg from '../assets/icon.svg';
 import { renderQrSvg, renderQrPng } from './qr.js';
+// Bloom filters of the bundled domain lists (scripts/build-safety-lists.mjs).
+import safetyListData from './safety-lists.bin';
+import { openFilters } from './bloom.js';
+import { bareDestHost, classifyHosts, classifyOffline, inspectDestination, needsDns, askWithin } from './safety.js';
 
 const PNG_ASSETS = {
   '/og.png': ogImage,
@@ -28,6 +32,8 @@ const RESERVED = new Set([
   // a custom name. A dot is not a name character, so llms.txt, sitemap.xml and
   // robots.txt cannot be stored; they are listed so the intent is obvious.
   'vi', 'en', 'vs', 'faq', 'pricing', 'compare', 'llms.txt', 'sitemap.xml', 'robots.txt',
+  // Safety pages and names kept for them.
+  'safety', 'report', 'abuse', 'trust', 'blocked', 'preview', 'check',
 ]);
 const MAX_URL_LENGTH = 2048;
 const NAME_MIN_LENGTH = 3;
@@ -49,6 +55,16 @@ const RENAME_MAX_CLICKS = 1000;
 // address. An agent counts per connector, and gets less. Owner IDs listed in the
 // UNLIMITED_OWNERS secret skip these checks. Everyone else keeps them.
 const CREATE_LIMITS = { web: { hour: 20, day: 50 }, mcp: { hour: 10, day: 25 } };
+// Strikes: this many refused links from one creator hash in 24 hours stops
+// that hash from creating anything for the rest of the 24 hours. Test
+// sentinels (*.safetytest.example) are recorded but never count, so the
+// acceptance checks can run from one machine.
+const STRIKE_LIMIT = 3;
+// The daily re-check: links checked longer ago than this are due again.
+const RESCAN_AFTER = 7 * 86400;
+const RESCAN_LIMIT = 2000;
+// DNS questions per cron run. The free plan allows 50 subrequests per invocation.
+const RESCAN_DNS_BUDGET = 40;
 const CHART_DAYS = 30;
 const OWNER_COOKIE_MAX_AGE = 31536000; // one year, renewed on every visit
 const CLICK_RETENTION_DAYS = 400; // raw click rows; totals live on the links row
@@ -336,9 +352,10 @@ const worker = {
     }
   },
 
-  // Daily cron (see wrangler.toml): drop raw click rows past the retention window.
+  // Daily cron (see wrangler.toml): drop raw click rows past the retention
+  // window, then re-check link destinations. One failing does not stop the other.
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(pruneClicks(env));
+    ctx.waitUntil(dailyJobs(env));
   },
 };
 
@@ -401,8 +418,9 @@ function sameOrigin(request, url) {
 
 // ---------- redirect ----------
 
-// Future unsafe-link check hooks here. A blocked destination must be
-// treated the same as a turned-off link: no /q/ redirect and no QR image.
+// The one gate for serving a link: the redirect, /q/, the QR images and the
+// QR on pages. Only 'active' is served. 'blocked' (the safety switch) and any
+// other status get no redirect, no QR and no click.
 function linkIsServable(link) {
   return Boolean(link) && link.status === 'active';
 }
@@ -410,7 +428,7 @@ function linkIsServable(link) {
 // The link a public path points at, or null. A renamed name forwards to the
 // link's current code. A deleted name does not.
 async function findPublicLink(env, code) {
-  const link = await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
+  const link = await env.DB.prepare('SELECT code, destination, status, safety_category FROM links WHERE code = ?')
     .bind(code)
     .first();
   if (link) return link;
@@ -419,7 +437,7 @@ async function findPublicLink(env, code) {
     .bind(code)
     .first();
   if (!retired || !retired.link_code) return null;
-  return await env.DB.prepare('SELECT code, destination, status FROM links WHERE code = ?')
+  return await env.DB.prepare('SELECT code, destination, status, safety_category FROM links WHERE code = ?')
     .bind(retired.link_code)
     .first();
 }
@@ -431,6 +449,8 @@ async function redirect(request, env, ctx, code, src = null) {
     return await messagePage(request, env, 404, 'Link not found', 'This short link does not exist.');
   }
   if (!linkIsServable(link)) {
+    // The status is already in this row: a blocked link costs no extra read.
+    if (link.status === 'blocked') return await blockedPage(request, env, link);
     return await messagePage(request, env, 410, 'Link unavailable', 'This short link has been turned off.');
   }
   if (shouldCount(request)) {
@@ -567,6 +587,163 @@ async function pruneClicks(env) {
   await pruneOauth(env);
 }
 
+async function dailyJobs(env) {
+  for (const job of [pruneClicks, safetyRescan]) {
+    try {
+      await job(env);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+}
+
+// ---------- safety re-check (daily cron) ----------
+
+// L2. The redirect never waits on any of this: it reads status from the same
+// row it already reads. This job flips status for the next click.
+// 1. Fill dest_host for rows the old Worker made before this code shipped.
+// 2. Links checked more than 7 days ago (or never) are due: admin rows,
+//    lists and heuristics run on every due link, busiest links first.
+// 3. DNS for the distinct hosts still unknown, within RESCAN_DNS_BUDGET.
+// Only blocks, never unblocks: an admin decides that. A link an admin
+// decided on (safety_source 'admin') is left alone.
+async function safetyRescan(env) {
+  const mode = safetyMode(env);
+  if (mode === 'off') return { skipped: true };
+  const now = Math.floor(Date.now() / 1000);
+
+  const missing = await env.DB.prepare('SELECT code, destination FROM links WHERE dest_host IS NULL LIMIT 1000').all();
+  const fills = [];
+  for (const row of missing.results) {
+    let host = '';
+    try {
+      host = bareDestHost(new URL(row.destination).hostname);
+    } catch {
+      continue;
+    }
+    fills.push(env.DB.prepare('UPDATE links SET dest_host = ? WHERE code = ? AND dest_host IS NULL').bind(host, row.code));
+  }
+  if (fills.length) await env.DB.batch(fills);
+
+  const { results: due } = await env.DB.prepare(
+    `SELECT l.code, l.destination, l.creator_hash,
+            (SELECT COUNT(*) FROM clicks c WHERE c.code = l.code AND c.ts > ?) AS recent
+     FROM links l
+     WHERE l.status IN ('active', 'review')
+       AND COALESCE(l.safety_source, '') != 'admin'
+       AND (l.safety_checked_at IS NULL OR l.safety_checked_at < ?)
+     ORDER BY recent DESC, l.created_at DESC
+     LIMIT ?`
+  )
+    .bind(now - 86400, now - RESCAN_AFTER, RESCAN_LIMIT)
+    .all();
+  if (!due.length) return { due: 0, blocked: 0, checked: 0 };
+
+  const { results: adminList } = await env.DB.prepare('SELECT host, verdict, category FROM safety_domains').all();
+  const admin = new Map(adminList.map((row) => [row.host, row]));
+  const filters = safetyFilters();
+  const offline = new Map();
+  const work = [];
+  for (const link of due) {
+    let parsed;
+    try {
+      parsed = new URL(link.destination);
+    } catch {
+      continue;
+    }
+    const { hosts } = inspectDestination(parsed, { strict: false });
+    const results = hosts.map((info) => {
+      if (!offline.has(info.host)) offline.set(info.host, classifyOffline(info, { admin, filters }));
+      return { info, result: offline.get(info.host) };
+    });
+    work.push({ link, results });
+  }
+
+  // DNS for distinct unknown hosts, busiest links first, within the budget.
+  const dnsQueue = [];
+  for (const { results } of work) {
+    for (const { info, result } of results) {
+      if (result.verdict === 'unknown' && needsDns(info.host) && !dnsQueue.includes(info.host)) dnsQueue.push(info.host);
+    }
+  }
+  const dns = new Map();
+  const counter = { used: 0 };
+  const fetchImpl = (input, init) => fetch(input, init);
+  for (let i = 0; i < dnsQueue.length && counter.used + 2 <= RESCAN_DNS_BUDGET; i += 5) {
+    const room = Math.floor((RESCAN_DNS_BUDGET - counter.used) / 2);
+    const batch = dnsQueue.slice(i, i + Math.min(5, room));
+    if (!batch.length) break;
+    const answers = await askWithin(batch, { fetchImpl, counter }, 2000);
+    batch.forEach((host, j) => dns.set(host, answers[j]));
+  }
+
+  const writes = [];
+  let blocked = 0;
+  let checked = 0;
+  for (const { link, results } of work) {
+    let verdict = null;
+    let complete = true;
+    for (const { info, result } of results) {
+      let r = result;
+      if (r.verdict === 'unknown' && needsDns(info.host)) {
+        const answer = dns.get(info.host);
+        if (!answer || !answer.ok) complete = false;
+        else if (answer.category) r = { verdict: 'block', category: answer.category, source: 'dns', detail: answer.detail };
+      }
+      if (r.verdict === 'block') {
+        verdict = { ...r, host: info.host, embedded: info.embedded };
+        break;
+      }
+    }
+    if (verdict && mode === 'enforce') {
+      blocked += 1;
+      writes.push(
+        env.DB.prepare(
+          `UPDATE links SET status = 'blocked', safety_category = ?, safety_source = 'rescan', safety_checked_at = ?
+           WHERE code = ? AND status IN ('active', 'review') AND COALESCE(safety_source, '') != 'admin'`
+        ).bind(verdict.category, now, link.code),
+        safetyEventStatement(env, {
+          event: 'rescan_blocked',
+          via: 'cron',
+          code: link.code,
+          host: verdict.host,
+          category: verdict.category,
+          source: verdict.source,
+          creatorHash: link.creator_hash,
+          detail: verdict.embedded ? `embedded ${verdict.detail}` : verdict.detail,
+          ts: now,
+        })
+      );
+    } else if (verdict) {
+      writes.push(
+        safetyEventStatement(env, {
+          event: 'shadow',
+          via: 'cron',
+          code: link.code,
+          host: verdict.host,
+          category: verdict.category,
+          source: verdict.source,
+          detail: `${verdict.detail}; would block`,
+          ts: now,
+        })
+      );
+    }
+    if (!verdict && complete) {
+      checked += 1;
+      writes.push(env.DB.prepare('UPDATE links SET safety_checked_at = ? WHERE code = ?').bind(now, link.code));
+    }
+  }
+  for (let i = 0; i < writes.length; i += 50) await env.DB.batch(writes.slice(i, i + 50));
+  return { due: due.length, blocked, checked, dns: counter.used };
+}
+
+function safetyEventStatement(env, { event, via = null, code = null, host = null, category = null, source = null, creatorHash = null, detail = null, ts }) {
+  return env.DB.prepare(
+    `INSERT INTO safety_events (ts, event, via, code, host, category, source, creator_hash, detail)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(ts || Math.floor(Date.now() / 1000), event, via, code, host, category, source, creatorHash, detail);
+}
+
 // ---------- create ----------
 
 async function createLink(request, env, url) {
@@ -600,7 +777,8 @@ async function createLink(request, env, url) {
     // page() takes the language, nav and footer from the path, so the /vi form is shown as /vi.
     const view = vi ? new URL('/vi', url) : url;
     return homePage(request, env, view, {
-      error: vi ? viMessage(made.error) : made.error,
+      error: vi ? made.errorVi || viMessage(made.error) : made.error,
+      appeal: Boolean(made.safety) && made.status === 422,
       field: made.field,
       rawUrl,
       name: rawName,
@@ -625,18 +803,25 @@ async function createLink(request, env, url) {
 // The website does not pass decorate.
 async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, limit, decorate, via, traffic }) {
   const checked = checkDestination(rawUrl, ownHost);
-  if (checked.error) return { error: checked.error, status: 400, field: 'url' };
+  if (checked.error) return checked.safety ? checked : { error: checked.error, status: 400, field: 'url' };
   const named = checkName(rawName);
   if (named.error) return { error: named.error, status: 400, field: 'name' };
 
   const now = Math.floor(Date.now() / 1000);
   if (!isUnlimitedOwner(env, ownerId)) {
-    const recent = await env.DB.prepare(
-      `SELECT COUNT(*) AS day, COALESCE(SUM(created_at > ?), 0) AS hour
-       FROM links WHERE creator_hash = ? AND created_at > ?`
-    )
-      .bind(now - 3600, creatorHash, now - 86400)
-      .first();
+    // One round trip: the hour and day counts, and refused links (strikes).
+    const [counts, refused] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT COUNT(*) AS day, COALESCE(SUM(created_at > ?), 0) AS hour
+         FROM links WHERE creator_hash = ? AND created_at > ?`
+      ).bind(now - 3600, creatorHash, now - 86400),
+      env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM safety_events
+         WHERE creator_hash = ? AND ts > ? AND event = 'create_blocked' AND COALESCE(source, '') != 'sentinel'`
+      ).bind(creatorHash, now - 86400),
+    ]);
+    const recent = counts.results[0];
+    if (refused.results[0].n >= STRIKE_LIMIT) return safetyRefusal('strikes');
     if (recent.hour >= limit.hour) {
       return { error: 'You have created a lot of links in the last hour. Please try again later.', status: 429 };
     }
@@ -644,6 +829,25 @@ async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, l
       return { error: 'You have reached the daily limit for new links. Please try again tomorrow.', status: 429 };
     }
   }
+
+  // L1 safety: lists, heuristics and DNS. A refusal is recorded (host, never
+  // the full URL) so strikes and the Safety page can count it.
+  const gate = await safetyGate(env, checked.hosts);
+  if (gate.verdict === 'block' || gate.verdict === 'review' || gate.weak.length) {
+    const enforce = gate.verdict === 'block' && gate.mode === 'enforce';
+    await logSafetyEvent(env, {
+      event: enforce ? 'create_blocked' : 'shadow',
+      via,
+      host: gate.host,
+      category: gate.category,
+      source: gate.source,
+      creatorHash,
+      detail: shadowDetail(gate),
+    });
+    if (enforce) return safetyRefusal(gate.category);
+  }
+  const destHost = checked.hosts.length ? checked.hosts[0].host : bareDestHost(new URL(checked.destination).hostname);
+  const checkedAt = gate.checked ? now : null;
 
   // A link address can only lead to one place, so a name is first come, first
   // served. A renamed or deleted name stays taken. When the name is taken (or
@@ -663,8 +867,8 @@ async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, l
     }
     try {
       const inserted = await env.DB.prepare(
-        `INSERT INTO links (code, owner_id, destination, created_at, creator_hash, created_via, traffic)
-         SELECT ?, ?, ?, ?, ?, ?, ?
+        `INSERT INTO links (code, owner_id, destination, created_at, creator_hash, created_via, traffic, dest_host, safety_checked_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE NOT EXISTS (SELECT 1 FROM retired_names WHERE code = ?)`
       )
         .bind(
@@ -675,6 +879,8 @@ async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, l
           creatorHash,
           via === 'mcp' ? 'mcp' : 'web',
           traffic || 'human',
+          destHost,
+          checkedAt,
           candidate
         )
         .run();
@@ -917,6 +1123,11 @@ function checkDestination(raw, ownHost) {
   if (parsed.username || parsed.password) {
     return { error: 'Links with a username or password in them are not supported.' };
   }
+  // L0 safety: a bare IP address (private ones included), another short-link
+  // service, look-alike letters, and the same checks on any http(s) URL
+  // hidden in a query value. hosts feeds the classifier in makeLink.
+  const inspected = inspectDestination(parsed);
+  if (inspected.refuse) return safetyRefusal(inspected.refuse);
   if (!parsed.hostname.includes('.')) {
     return { error: 'That does not look like a valid URL.' };
   }
@@ -927,7 +1138,128 @@ function checkDestination(raw, ownHost) {
     return { error: 'A short link cannot point back to this site.' };
   }
   if (parsed.href.length > MAX_URL_LENGTH) return { error: 'That URL is too long.' };
-  return { destination: parsed.href };
+  return { destination: parsed.href, hosts: inspected.hosts };
+}
+
+// ---------- safety ----------
+
+// Refusal copy, English and Vietnamese, word for word from the spec (6.1).
+// The keys are refusal kinds: a category from the gate, or an L0 kind.
+const SAFETY_COPY = {
+  gambling: {
+    en: "Linki doesn't create short links to online gambling or betting sites. In Vietnam, online gambling is illegal.",
+    vi: 'Linki không tạo link rút gọn cho các trang cá cược, cá độ hay đánh bạc trực tuyến. Tại Việt Nam, đánh bạc trực tuyến là bất hợp pháp.',
+  },
+  adult: {
+    en: "Linki doesn't create short links to adult (18+) sites.",
+    vi: 'Linki không tạo link rút gọn cho các trang nội dung người lớn (18+).',
+  },
+  unsafe: {
+    en: "This address looks unsafe (phishing, scam or malware), so Linki can't shorten it.",
+    vi: 'Địa chỉ này có dấu hiệu không an toàn (lừa đảo, giả mạo hoặc mã độc) nên Linki không thể rút gọn.',
+  },
+  shortener: {
+    en: 'This is already a short link. Paste the original address so Linki can check where it goes.',
+    vi: 'Đây đã là link rút gọn. Hãy dán địa chỉ gốc để Linki kiểm tra link dẫn đến đâu.',
+  },
+  ip_address: {
+    en: "Links to a bare IP address aren't supported. Use the site's name instead.",
+    vi: 'Link dùng địa chỉ IP không được hỗ trợ. Hãy dùng tên trang web.',
+  },
+  lookalike: {
+    en: "This address mixes letters from different alphabets that look alike, so Linki can't shorten it.",
+    vi: 'Địa chỉ này trộn các chữ cái trông giống nhau từ nhiều bảng chữ cái khác nhau nên Linki không thể rút gọn.',
+  },
+  strikes: {
+    en: 'Too many blocked links from this connection. Try again tomorrow.',
+    vi: 'Có quá nhiều link bị chặn từ kết nối này. Vui lòng thử lại vào ngày mai.',
+  },
+};
+const APPEAL_COPY = { en: 'Think this is a mistake? Tell us.', vi: 'Bạn nghĩ đây là nhầm lẫn? Báo cho chúng tôi.' };
+
+// Where "Think this is a mistake?" and "Report this link" lead. GitHub issues
+// is Linki's only contact path until the report form ships.
+function appealUrl() {
+  return `${REPO_URL}/issues/new?title=${encodeURIComponent('Blocked by mistake')}`;
+}
+
+function reportUrl(code) {
+  return `${REPO_URL}/issues/new?title=${encodeURIComponent(`Report linki.ing/${code}`)}`;
+}
+
+function safetyCopyKey(kind) {
+  if (SAFETY_COPY[kind]) return kind;
+  return 'unsafe'; // phishing, scam, malware, other
+}
+
+// The value makeLink returns for a refused destination. safety is the
+// structured part the connector sends to agents.
+function safetyRefusal(kind) {
+  const copy = SAFETY_COPY[safetyCopyKey(kind)];
+  const strikes = kind === 'strikes';
+  return {
+    error: copy.en,
+    errorVi: copy.vi,
+    status: strikes ? 429 : 422,
+    field: 'url',
+    safety: {
+      error: strikes ? 'too_many_blocked' : 'blocked_destination',
+      category: strikes ? 'strikes' : kind,
+      message: copy.en,
+      message_vi: copy.vi,
+    },
+  };
+}
+
+// An agent gets the refusal as data, so it can explain it in the user's language.
+function safetyToolError(made) {
+  const data = { ...made.safety, appeal_url: appealUrl() };
+  return {
+    resultType: 'complete',
+    content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+    structuredContent: data,
+    isError: true,
+  };
+}
+
+// off: no L1 checks. log: classify and record, never refuse. enforce (the
+// default): refuse what a list, DNS or a strong token condemns.
+function safetyMode(env) {
+  const mode = String(env.SAFETY_MODE || 'enforce').trim().toLowerCase();
+  return mode === 'off' || mode === 'log' ? mode : 'enforce';
+}
+
+let safetyFilterCache = null;
+function safetyFilters() {
+  if (!safetyFilterCache) safetyFilterCache = openFilters(safetyListData);
+  return safetyFilterCache;
+}
+
+async function safetyGate(env, hosts) {
+  const mode = safetyMode(env);
+  if (mode === 'off' || !hosts || !hosts.length) {
+    return { verdict: 'clear', mode, weak: [], checked: false };
+  }
+  const result = await classifyHosts(hosts, {
+    db: env.DB,
+    filters: safetyFilters(),
+    fetchImpl: (input, init) => fetch(input, init),
+  });
+  return { ...result, mode };
+}
+
+// What a safety_events row says about the match: the signal, never the URL.
+function shadowDetail(gate) {
+  const parts = [];
+  if (gate.detail) parts.push(gate.embedded ? `embedded ${gate.detail}` : gate.detail);
+  if (gate.verdict === 'block' && gate.mode !== 'enforce') parts.push('would block');
+  if (gate.verdict === 'review') parts.push('would review');
+  if (gate.weak && gate.weak.length) parts.push(`weak ${gate.weak.join(',')}${gate.weakReview ? ' (would review)' : ''}`);
+  return parts.join('; ').slice(0, 300) || null;
+}
+
+async function logSafetyEvent(env, event) {
+  await safetyEventStatement(env, event).run();
 }
 
 function randomCode(length = CODE_LENGTH) {
@@ -1044,7 +1376,11 @@ async function homePage(request, env, url, state = {}, vi = false) {
       </section>`;
     }
   }
-  const error = state.error ? `<p class="error" id="create-error" role="alert">${esc(state.error)}</p>` : '';
+  // A safety refusal says why in one line, then offers the appeal path.
+  const appeal = state.appeal
+    ? `\n        <p class="appeal"><a href="${esc(appealUrl())}" rel="noopener">${vi ? APPEAL_COPY.vi : APPEAL_COPY.en}</a></p>`
+    : '';
+  const error = state.error ? `<p class="error" id="create-error" role="alert">${esc(state.error)}</p>${appeal}` : '';
   // The field the mistake is in gets the error border and points at the message.
   const invalid = (field) => (state.error && state.field === field ? ' aria-invalid="true" aria-describedby="create-error"' : '');
   // The example card and chips show the real host when it is short (linki.ing).
@@ -1495,6 +1831,60 @@ function linkList(links, origin, offset = 0, vi = false) {
     .join('')}</ul>`;
 }
 
+// Shown to anyone who opens a link Linki turned off. Both languages on one
+// page, Vietnamese first when the browser asks for it. 403, noindex, and the
+// destination is never shown: nothing was opened.
+const BLOCKED_COPY = {
+  en: {
+    title: 'This link has been turned off.',
+    text: (word) =>
+      `Linki turned it off because it may lead to ${word} content. Nothing was opened. If you got it in a message from someone you don't know, don't trust it.`,
+    words: { gambling: 'gambling', adult: 'adult', unsafe: 'unsafe' },
+    report: 'Report this link',
+    home: 'Back to Linki',
+  },
+  vi: {
+    title: 'Link này đã bị tắt.',
+    text: (word) =>
+      `Linki đã tắt link này vì có thể dẫn đến nội dung ${word}. Chưa có trang nào được mở. Nếu bạn nhận link này qua tin nhắn từ người lạ, đừng tin tưởng.`,
+    words: { gambling: 'cá cược', adult: 'người lớn', unsafe: 'không an toàn' },
+    report: 'Báo cáo link này',
+    home: 'Về Linki',
+  },
+};
+
+// True when the browser's first language is Vietnamese.
+function prefersVietnamese(request) {
+  const first = (request.headers.get('Accept-Language') || '').split(',')[0].trim().toLowerCase();
+  return first === 'vi' || first.startsWith('vi-');
+}
+
+async function blockedPage(request, env, link) {
+  const url = new URL(request.url);
+  const word = link.safety_category === 'gambling' || link.safety_category === 'adult' ? link.safety_category : 'unsafe';
+  const order = prefersVietnamese(request) ? ['vi', 'en'] : ['en', 'vi'];
+  const blocks = order
+    .map((lang, i) => {
+      const t = BLOCKED_COPY[lang];
+      const heading = i === 0 ? `<h1>${esc(t.title)}</h1>` : `<h2>${esc(t.title)}</h2>`;
+      return `<div class="bl" lang="${lang}">${heading}<p>${esc(noOrphan(t.text(t.words[word])))}</p>
+        <p class="bla"><a href="${esc(reportUrl(link.code))}" rel="noopener nofollow">${t.report}</a><a href="${lang === 'vi' ? '/vi' : '/'}">${t.home}</a></p></div>`;
+    })
+    .join('');
+  const body = `<section class="msg blocked"><p class="status">403</p>${blocks}</section>`;
+  const response = await page(BLOCKED_COPY[order[0]].title.replace(/\.$/, ''), body, {
+    status: 403,
+    url,
+    request,
+    env,
+    lang: order[0],
+    review: await reviewOn(request, env),
+  });
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  return response;
+}
+
 async function messagePage(request, env, status, title, text) {
   const url = new URL(request.url);
   const body = `<section class="msg"><p class="status">${status}</p><h1>${esc(title)}</h1><p class="muted">${esc(noOrphan(text))}</p><a class="button secondary" href="/">Go to the homepage</a></section>`;
@@ -1644,17 +2034,17 @@ function siteFooter(path) {
   return `<footer class="sitefoot">${links}</footer>`;
 }
 
-function page(title, body, { owner, url, status = 200, linkCreated = false, mcpToken, index = false, review = false, request, env, formAction = '', mainClass = 'panel', bodyClass = '', extraScript = '', jsonLd = null } = {}) {
+function page(title, body, { owner, url, status = 200, linkCreated = false, mcpToken, index = false, review = false, request, env, formAction = '', mainClass = 'panel', bodyClass = '', extraScript = '', jsonLd = null, lang: langOverride = '' } = {}) {
   const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
   const traffic = request ? classifyTraffic(request, env || {}) : 'human';
   const path = url ? url.pathname : '';
-  const lang = (SEO[path] && SEO[path].lang) || 'en';
+  const lang = langOverride || (SEO[path] && SEO[path].lang) || 'en';
   // Listed pages are indexable when the response is the page itself. A query
   // or an error stays out. Every other page stays noindex unless a caller asks.
   const indexable = SEO[path] ? status === 200 && !url.search : index;
   const fullTitle = title.startsWith('Linki —') || title.startsWith('Linki FAQ:') ? title : `${title} — Linki`;
   const bodyClasses = [review ? 'review-on' : '', bodyClass].filter(Boolean).join(' ');
-  const linksNav = path === '/vi' ? 'Link của bạn' : 'Your links';
+  const linksNav = lang === 'vi' ? 'Link của bạn' : 'Your links';
   const html = `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -1876,7 +2266,7 @@ const MCP_TOOLS = [
   {
     name: 'create_link',
     title: 'Create a short link',
-    description: `Create a short link for a destination URL. The short link is public: anyone who has it can open it. Before you call this, ask the user one short question, in these words: "${TRACK_QUESTION}" If they say no, call it with url and name only and ask nothing else. If they say yes, ask in plain words where it is shared, what kind of post it is, which campaign, and how to tell versions apart (for example a1h1 for angle 1 hook 1). Then pass utm_source, utm_medium, utm_campaign, utm_content, utm_term, or campaign. Never a five-field form. If a saved campaign fits, offer it in one line: "${CAMPAIGN_OFFER}" Use the real name in place of spring-sale. After a tracked link that did not come from a saved campaign, offer once: "${SAVE_OFFER}" name is optional. If that name is taken, a short ending is added and the result says so. This does not delete or change an existing link. The response includes QR image URLs (qr_png_url, qr_svg_url) and the scan URL they encode. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day.`,
+    description: `Create a short link for a destination URL. The short link is public: anyone who has it can open it. Before you call this, ask the user one short question, in these words: "${TRACK_QUESTION}" If they say no, call it with url and name only and ask nothing else. If they say yes, ask in plain words where it is shared, what kind of post it is, which campaign, and how to tell versions apart (for example a1h1 for angle 1 hook 1). Then pass utm_source, utm_medium, utm_campaign, utm_content, utm_term, or campaign. Never a five-field form. If a saved campaign fits, offer it in one line: "${CAMPAIGN_OFFER}" Use the real name in place of spring-sale. After a tracked link that did not come from a saved campaign, offer once: "${SAVE_OFFER}" name is optional. If that name is taken, a short ending is added and the result says so. This does not delete or change an existing link. The response includes QR image URLs (qr_png_url, qr_svg_url) and the scan URL they encode. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. Linki checks every destination before it makes the link: it refuses gambling and betting, adult, phishing, scam and malware sites, bare IP addresses, and other short-link services. To check, it looks the host up in bundled lists and may ask Cloudflare's family and security DNS resolvers about the host name. It never opens the destination page. A refused link is an error whose JSON has error "blocked_destination", a category (gambling, adult, phishing, malware, other, shortener, ip_address or lookalike), message in English and message_vi in Vietnamese: tell the user why in their language and do not retry with a different address for the same site. error "too_many_blocked" means this connector had too many refused links in 24 hours.`,
     inputSchema: {
       type: 'object',
       description: `${UTM_PRECEDENCE} Values are trimmed, lowercased and URL-encoded. The existing query and fragment stay, and a UTM key is not written twice. If utm_content is omitted while other UTM tags or a campaign are used, and the URL does not already have utm_content, it becomes the short link's slug.`,
@@ -1916,14 +2306,21 @@ const MCP_TOOLS = [
         scan_url: { type: 'string' },
         note: { type: 'string' },
         campaign: { type: 'string' },
+        error: { type: 'string', description: 'Set only on a refusal: blocked_destination or too_many_blocked.' },
+        category: { type: 'string' },
+        message: { type: 'string' },
+        message_vi: { type: 'string' },
+        appeal_url: { type: 'string' },
       },
-      required: ['slug', 'short_url', 'destination'],
+      // A created link, or a refusal (isError true) that agents can explain.
+      anyOf: [{ required: ['slug', 'short_url', 'destination'] }, { required: ['error', 'category', 'message'] }],
     },
     // openWorldHint is true because the new short link is a public URL. Anyone
     // who has it can open it, and it redirects to the destination they chose.
-    // The call itself only writes this browser's row. It does not fetch the
-    // destination or call another service. destructiveHint is false: a taken
-    // name gets a new ending, and nothing is deleted or overwritten.
+    // The call writes this browser's row and may ask Cloudflare's DNS safety
+    // resolvers about the destination's host name. It never fetches the
+    // destination itself. destructiveHint is false: a taken name gets a new
+    // ending, and nothing is deleted or overwritten.
     annotations: {
       title: 'Create a short link',
       readOnlyHint: false,
@@ -2330,7 +2727,7 @@ async function createFromAgent(request, env, url, ownerId, args) {
     return toolError('name must be text.');
   }
   const tracking = await resolveTracking(env, ownerId, args, url.hostname);
-  if (tracking.error) return toolError(tracking.error);
+  if (tracking.error) return tracking.safety ? safetyToolError(tracking) : toolError(tracking.error);
   const limit = CREATE_LIMITS.mcp;
   const made = await makeLink(env, {
     ownerId,
@@ -2343,6 +2740,7 @@ async function createFromAgent(request, env, url, ownerId, args) {
     via: 'mcp',
     traffic: classifyTraffic(request, env),
   });
+  if (made.safety) return safetyToolError(made);
   if (made.error) {
     const rule = ` A connector can create ${limit.hour} links an hour and ${limit.day} a day.`;
     return toolError(made.status === 429 ? made.error + rule : made.error);
@@ -3953,6 +4351,9 @@ async function privacyPage(request, env, url) {
       <h2>Links you create</h2>
       <p>When you create a short link, Linki stores the destination URL, the short name, the time, and whether you made it on the website or through a connected app. A traffic label for that create (human, datacenter, or internal) is stored too. Older links may also have a label. If you rename a link, the previous name is kept so it can forward to the new one. After a delete, the name is kept so it is not given to someone else.</p>
       <p>Each link also stores a hash used only to enforce how many new links one network, or one connector, can create. On the website that hash is of the network address. Through an app it is of the connector. The raw network address is not stored.</p>
+      <h2>Safety checks</h2>
+      <p>Before Linki makes a link, it checks the destination's host name against lists bundled with Linki and a few rules about how gambling and scam sites name themselves. For a host name it does not already know, it asks Cloudflare's family and security DNS resolvers (1.1.1.3 and 1.1.1.2) whether they filter that name. Only the host name is sent, never the full link, and Linki never opens the destination page. Links are checked again about once a week.</p>
+      <p>When Linki refuses a link, it stores the host name, the reason, the time, and the same creation hash as above, so repeated attempts can be slowed down. It does not store the full link of a refused attempt. A link Linki turns off later keeps its row; it stops redirecting.</p>
       <h2>This browser</h2>
       <p>The first time you create a link, or the first time you approve an app, Linki sets an HttpOnly cookie named owner. The value is a random id. It is how this browser finds its links. Clearing the cookie, or using another browser, hides the list. There is no sign-in that can bring it back.</p>
       <p>A second cookie, mcp, holds this browser's connector link so the page can show it again. The database stores only a SHA-256 hash of that token.</p>
@@ -4010,7 +4411,7 @@ async function mcpDocsPage(request, env, url) {
         <li><code>link_report</code> is daily clicks for one link. The default is 30 days.</li>
         <li><code>clicks_summary</code> is totals across your links. The default is 7 days.</li>
         <li><code>list_links</code>, <code>link_report</code>, and <code>clicks_summary</code> include <code>qr_scans</code> (people-only). Clicks already include QR scans.</li>
-        <li><code>create_link</code> makes a public short link. The agent should ask, in one question, whether you want click tracking before it adds tags. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. It also returns <code>qr_png_url</code> and <code>qr_svg_url</code>.</li>
+        <li><code>create_link</code> makes a public short link. The agent should ask, in one question, whether you want click tracking before it adds tags. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. It also returns <code>qr_png_url</code> and <code>qr_svg_url</code>. Linki refuses gambling, adult, phishing, scam and malware destinations, bare IP addresses and other short-link services. A refusal comes back as <code>blocked_destination</code> with a category and the reason in English and Vietnamese, so the agent can tell you why.</li>
         <li><code>get_qr_code</code> returns the scan URL and QR image URLs for a public short link.</li>
         <li><code>save_campaign</code>, <code>list_campaigns</code>, and <code>get_campaign</code> store and read named tracking tags for this browser. Nothing is deleted.</li>
       </ul>
@@ -5870,6 +6271,8 @@ input::placeholder{color:var(--muted);opacity:1}
 .create .primary{grid-area:go;height:56px;padding:0 26px;border-radius:16px;font-size:16px}
 .create .primary:focus-visible{outline:0;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 35%,transparent)}
 .error{margin-top:12px;font-size:14px;font-weight:500;color:var(--danger)}
+.appeal{margin-top:6px;font-size:13px;color:var(--muted)}
+.appeal a{color:inherit}
 
 /* buttons */
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:600 15px/1 var(--ui);border-radius:999px;cursor:pointer;white-space:nowrap;text-decoration:none}
@@ -6054,6 +6457,13 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .msg h1{margin-top:18px;font-size:26px;font-weight:700;line-height:1.15;letter-spacing:-.02em}
 .msg .muted{margin-top:8px;color:var(--muted)}
 .msg .button{margin-top:24px;height:44px;font-size:14px}
+.blocked{max-width:560px;margin:0 auto}
+.blocked .bl+.bl{margin-top:28px;padding-top:24px;border-top:1px solid var(--line-soft)}
+.blocked h1,.blocked h2{margin-top:14px;font-size:24px;font-weight:700;line-height:1.2;letter-spacing:-.02em}
+.blocked .bl+.bl h2{margin-top:0;font-size:19px}
+.blocked .bl p{margin-top:8px;color:var(--muted)}
+.blocked .bla{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;margin-top:14px;font-size:14px}
+.blocked .bla a{color:var(--ink)}
 
 @media (prefers-reduced-motion:no-preference){
   button,.button{transition:transform 120ms ease-out}
