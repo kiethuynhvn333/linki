@@ -1,3 +1,11 @@
+# QR follow-ups (4 Dec 2026)
+
+- A turned-off link no longer shows a QR code on its page or on the result card. Its image and `/q/` address were already closed.
+- Renaming a link from the `/vi` result card comes back to `/vi?new=…`. The rename form on `/vi` sends `lang=vi`, the same way the `/vi` create form does. English renames still land on `/?new=…`, and a rename from the link page still opens the link page.
+- On `/vi`, the recent links list and the MCP line under it are in Vietnamese: "Hôm nay", dates like "4 thg 11", "lượt click", "Sao chép", "Xóa", the delete question, and the words the page shows after a click ("Đã sao chép", "Đã xóa", "Không xóa được link này."). `/` and Your links are unchanged.
+
+No database change.
+
 # QR codes (3 Dec 2026)
 
 Every Linki short link, old and new, has a QR code. No sign-up, no watermark, no ads, no interstitial, no expiry and no scan limit.
