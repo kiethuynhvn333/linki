@@ -1,3 +1,12 @@
+# Empty recent links, full short link, /vi leftovers (4 Dec 2026)
+
+- Deleting the last link on the home page removes the whole Recent links block: the heading, See all, the list, the "Deleted" line and the MCP row. While other rows are still there, "Deleted" stays. Your links, after the last row goes, shows the same empty state a reload shows ("No links yet", "Create your first link").
+- The result card keeps the whole short link. `linki.ing/` is not cut off; a long name wraps onto the next line. A name up to 40 characters stays readable at a wide window and on a phone.
+- On `/vi`, form errors and the result card's rename box are Vietnamese (the question, Save, and the rename errors). `/` is unchanged.
+- The home-polish screenshots are not in the repo.
+
+No database change.
+
 # Home polish (4 Dec 2026)
 
 The result card and the create form look like one product. Nothing was added to the page and no text changed.

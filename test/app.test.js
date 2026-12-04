@@ -1187,7 +1187,7 @@ test('a link can be renamed from its result box, and the clicks move with it', a
   await waitForClicks(code, 1);
   const card = await (await request(`/?new=${code}`, { cookie })).text();
   assert.match(card, new RegExp(`<form class="rn" method="post" action="/links/${code}/rename" data-rename data-confirm="Change the name\\?`));
-  assert.match(card, /name="name"[^>]*value="rename-me"/);
+  assert.match(card, /<textarea name="name"[^>]*>rename-me<\/textarea>/);
   assert.match(card, /<button type="button" class="pen"[^>]*aria-label="Change the name">/);
   assert.match(card, /<button type="submit" class="sv">Save<\/button>/);
   assert.doesNotMatch(card, /class="tk"|Want a different name/); // no extra line under the box
@@ -1201,7 +1201,7 @@ test('a link can be renamed from its result box, and the clicks move with it', a
   assert.deepEqual(await linkRow('renamed-link'), { click_count: 1, unique_count: 1 });
   assert.equal(await count('SELECT COUNT(*) AS n FROM clicks WHERE code = ?', 'renamed-link'), 1);
   assert.equal(await count('SELECT COUNT(*) AS n FROM clicks WHERE code = ?', 'rename-me'), 0);
-  assert.match(await (await request('/?new=renamed-link', { cookie })).text(), /value="renamed-link"/);
+  assert.match(await (await request('/?new=renamed-link', { cookie })).text(), /<textarea name="name"[^>]*>renamed-link<\/textarea>/);
 
   // Without the page script the form still works, and the detail page sends you back to it.
   const plain = await post('/links/renamed-link/rename', { name: 'renamed-again', back: 'detail' }, { cookie });
@@ -4147,4 +4147,99 @@ test('the recent links list is Vietnamese on /vi and English on /', async () => 
   const links = await (await request('/links', { cookie: mine.cookie })).text();
   assert.match(links, /<ul class="links">/);
   assert.doesNotMatch(visibleBody(links), /Hôm nay|Sao chép|lượt click/);
+});
+
+test('/vi form errors and the result-card rename box are Vietnamese; / stays English', async () => {
+  const ip = () => ({ headers: { 'CF-Connecting-IP': freshIp() } });
+  const viBad = await post('/create', { url: 'not a url', lang: 'vi' }, ip());
+  assert.equal(viBad.status, 400);
+  const viRaw = await viBad.text();
+  assert.match(viRaw, /<html lang="vi">/);
+  assert.match(viRaw, /Có vẻ đây không phải là một link hợp lệ\./);
+  assert.doesNotMatch(visibleBody(viRaw), /That does not look like a valid URL/);
+
+  const enRaw = await (await post('/create', { url: 'not a url' }, ip())).text();
+  assert.match(enRaw, /<html lang="en">/);
+  assert.match(enRaw, /That does not look like a valid URL\./);
+  assert.doesNotMatch(visibleBody(enRaw), /Có vẻ đây không phải là một link hợp lệ/);
+
+  const viCases = [
+    [{ url: '' }, /Dán một link trước\./],
+    [{ url: 'javascript:alert(1)' }, /Chỉ hỗ trợ link http và https\./],
+    [{ url: 'https://example.com/x', name: '!!' }, /Tên tùy chỉnh cần ít nhất 3 chữ hoặc số\./],
+  ];
+  for (const [fields, message] of viCases) {
+    const html = await (await post('/create', { ...fields, lang: 'vi' }, ip())).text();
+    assert.match(html, message);
+    assert.match(html, /<html lang="vi">/);
+  }
+  const enCases = [
+    [{ url: '' }, /Paste a URL first\./],
+    [{ url: 'javascript:alert(1)' }, /Only http and https links are supported\./],
+    [{ url: 'https://example.com/x', name: '!!' }, /A custom name needs at least 3 letters or numbers\./],
+  ];
+  for (const [fields, message] of enCases) {
+    const html = await (await post('/create', fields, ip())).text();
+    assert.match(html, message);
+    assert.match(html, /<html lang="en">/);
+    assert.doesNotMatch(visibleBody(html), /Dán một link|Chỉ hỗ trợ link|Tên tùy chỉnh cần/);
+  }
+
+  const made = await post('/create', { url: 'https://example.com/vi-words', name: 'vi-words', lang: 'vi' }, ip());
+  assert.equal(made.headers.get('Location'), '/vi?new=vi-words');
+  const cookie = `owner=${setCookies(made).owner.value}`;
+  await click('vi-words');
+  await waitForClicks('vi-words', 1);
+  const viCard = visibleBody(await (await request('/vi?new=vi-words', { cookie })).text());
+  const viBox = viCard.slice(viCard.indexOf('<form class="rn'), viCard.indexOf('class="rnmsg"') + 20);
+  assert.match(viBox, /data-confirm="Đổi tên\? Địa chỉ cũ vẫn hoạt động và tự chuyển sang tên mới\."/);
+  assert.match(viBox, /data-rename-error="Không đổi được tên\."/);
+  assert.match(viBox, /aria-label="Đổi tên"/);
+  assert.match(viBox, /<button type="submit" class="sv">Lưu<\/button>/);
+  assert.doesNotMatch(viBox, /Change the name|Could not change the name|>Save</);
+
+  const en = await createLink({ name: 'en-words' });
+  await click('en-words');
+  await waitForClicks('en-words', 1);
+  const enCard = visibleBody(await (await request(`/?new=${en.code}`, { cookie: en.cookie })).text());
+  const enBox = enCard.slice(enCard.indexOf('<form class="rn'), enCard.indexOf('class="rnmsg"') + 20);
+  assert.match(enBox, /data-confirm="Change the name\? The old address keeps working and forwards to the new one\."/);
+  assert.match(enBox, /aria-label="Change the name"/);
+  assert.match(enBox, /<button type="submit" class="sv">Save<\/button>/);
+  assert.doesNotMatch(enBox, /Đổi tên|Không đổi được tên|>Lưu</);
+  assert.doesNotMatch(enBox, /data-rename-error/);
+
+  const json = { Accept: 'application/json' };
+  const takenVi = await post('/links/vi-words/rename', { name: 'en-words', lang: 'vi', back: 'home' }, { cookie, headers: json });
+  assert.equal(takenVi.status, 409);
+  assert.equal((await takenVi.json()).error, '“en-words” đã được dùng. Hãy thử tên khác.');
+  const blankVi = await post('/links/vi-words/rename', { name: '', lang: 'vi' }, { cookie, headers: json });
+  assert.equal(blankVi.status, 400);
+  assert.equal((await blankVi.json()).error, 'Hãy nhập một tên trước.');
+
+  const takenEn = await post('/links/en-words/rename', { name: 'vi-words', back: 'home' }, { cookie: en.cookie, headers: json });
+  assert.equal(takenEn.status, 409);
+  assert.equal((await takenEn.json()).error, '“vi-words” is already taken. Try another name.');
+  const blankEn = await post('/links/en-words/rename', { name: '' }, { cookie: en.cookie, headers: json });
+  assert.equal(blankEn.status, 400);
+  assert.equal((await blankEn.json()).error, 'Type a name first.');
+});
+
+test('the recent list is one section, and Your links has an empty state for no links', async () => {
+  const fresh = visibleBody(await (await request('/')).text());
+  assert.equal(fresh.includes('class="recent"'), false);
+  assert.equal(fresh.includes('Recent links'), false);
+
+  const mine = await createLink({ name: 'one-left' });
+  const home = await (await request('/', { cookie: mine.cookie })).text();
+  assert.match(home, /<section class="recent">[\s\S]*<h2>Recent links<\/h2>[\s\S]*<ul class="links">[\s\S]*<aside class="mcpf"/);
+  const vi = await (await request('/vi', { cookie: mine.cookie })).text();
+  assert.match(vi, /<section class="recent">[\s\S]*<h2>Link gần đây<\/h2>/);
+  // Removing the last row is done by the page script, which these tests do not run.
+  assert.match(home, /closest\('\.recent'\)/);
+  assert.match(home, /textContent = 'No links yet'/);
+  assert.match(home, /textContent = 'Create your first link'/);
+
+  const empty = visibleBody(await (await request('/links')).text());
+  assert.match(empty, /<div class="empty"><p>No links yet<\/p><a class="button primary" href="\/">Create your first link<\/a><\/div>/);
 });
