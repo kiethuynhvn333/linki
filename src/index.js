@@ -107,10 +107,20 @@ const DATACENTERS = [
 ];
 const DATACENTER_ASNS = new Set(DATACENTERS.flatMap((row) => row.asns));
 const DATACENTER_ORGS = DATACENTERS.flatMap((row) => row.orgs);
-const HOME_TITLE = 'Linki — free Bitly alternative: short links with click stats, no sign-up';
-const VI_TITLE = 'Linki — Rút gọn link miễn phí, không cần đăng ký, xem lượt click';
-const FAQ_TITLE = 'Linki FAQ: free short links, click stats, no sign-up';
-// The share image is the brand card. Its alt stays the visible headline.
+// The name is always paired with the domain. The en dash is part of the line.
+const EN_LINE = 'Linki (linki.ing) – free link shortener, no sign-up';
+const VI_LINE = 'Linki (linki.ing) – rút gọn link miễn phí, không cần đăng ký';
+const SITE_NAME = 'Linki (linki.ing)';
+const HOME_TITLE = EN_LINE;
+const VI_TITLE = VI_LINE;
+const FAQ_TITLE = `${EN_LINE}: FAQ`;
+const HOME_DESCRIPTION =
+  'Linki (linki.ing) – free link shortener, no sign-up. Free click stats, free custom names, plain 302 redirect, no ads. Links never expire.';
+const VI_DESCRIPTION =
+  'Linki (linki.ing) – rút gọn link miễn phí, không cần đăng ký. Xem lượt click miễn phí, tự đặt tên link, chuyển hướng 302, không quảng cáo. Link không hết hạn.';
+const FAQ_DESCRIPTION =
+  'Linki (linki.ing) – free link shortener, no sign-up. Answers about free click stats, custom names, no account, and links that do not expire.';
+// The share image is the brand card. Home and /vi use the canonical line as alt.
 const SHARE_IMAGE_ALT = 'Linki — a very good alternative to bitly';
 const BLOCKED_SCHEME_RE = /^(javascript|data|vbscript|file|mailto|tel|blob|about):/i;
 const REVIEW_BODY_MAX = 4000;
@@ -136,7 +146,7 @@ const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><d
 // Search engines and the named AI crawlers may read the public pages and the
 // share images. Short links stay closed. A crawler that matches a named group
 // ignores *, so the AI group repeats the public allowlist (RFC 9309). The
-// comparison pages are not public yet, so /vs/bitly is not listed. Link-preview
+// /vs/bitly and /vi/vs/bitly are public, same $ and ? lines as /faq. Link-preview
 // crawlers may read short links and the homepage. Private routes stay closed.
 // A rule is a prefix, so each private route ends with `$` (the URL ends there)
 // and has a `?` line for that same path with a query. `$` does not match a
@@ -158,6 +168,10 @@ const ROBOTS_TXT = [
   'Allow: /vi?',
   'Allow: /faq$',
   'Allow: /faq?',
+  'Allow: /vs/bitly$',
+  'Allow: /vs/bitly?',
+  'Allow: /vi/vs/bitly$',
+  'Allow: /vi/vs/bitly?',
   'Allow: /llms.txt$',
   'Allow: /sitemap.xml$',
   'Allow: /og.png',
@@ -197,6 +211,10 @@ const ROBOTS_TXT = [
   'Allow: /vi?',
   'Allow: /faq$',
   'Allow: /faq?',
+  'Allow: /vs/bitly$',
+  'Allow: /vs/bitly?',
+  'Allow: /vi/vs/bitly$',
+  'Allow: /vi/vs/bitly?',
   'Allow: /llms.txt$',
   'Allow: /sitemap.xml$',
   'Allow: /og.png',
@@ -254,9 +272,11 @@ const ROBOTS_TXT = [
 
 // Public copy for answer engines. Same facts as the site: no account, a
 // one-year cookie that renews on each visit, links that do not expire.
-const LLMS_TXT = `# Linki
+const LLMS_TXT = `# Linki (linki.ing) – free link shortener, no sign-up
 
 > Linki (linki.ing) is a free URL shortener that needs no account. Paste a long link, optionally choose the name after linki.ing/, and get a short link plus a count of how many people clicked it. No sign-up, no email, no paid plan, and no ad page: short links use a plain 302 redirect.
+
+Tiếng Việt: Linki (linki.ing) – rút gọn link miễn phí, không cần đăng ký.
 
 Key facts:
 - No account or email. Links are tied to this browser by a cookie that lasts one year and renews on every visit; clearing it or switching browsers hides the list.
@@ -273,6 +293,8 @@ Key facts:
 ## Pages
 - [Home (English)](https://linki.ing/): create a short link
 - [FAQ](https://linki.ing/faq): common questions
+- [Linki vs Bitly](https://linki.ing/vs/bitly): how Linki compares with Bitly Free and Bitly Core
+- [Linki và Bitly](https://linki.ing/vi/vs/bitly): so sánh Linki với Bitly Free và Bitly Core
 - [Trang chủ (Tiếng Việt)](https://linki.ing/vi): rút gọn link, câu hỏi thường gặp
 - [Connect an agent](https://linki.ing/docs/mcp): Claude, ChatGPT, Cursor setup and MCP tools
 - [Privacy](https://linki.ing/privacy): what is stored
@@ -280,7 +302,7 @@ Key facts:
 - [Support](https://linki.ing/support): help via GitHub issues
 `;
 
-// Public pages only. Never list a short link. Comparison pages are not here yet.
+// Public pages only. Never list a short link.
 const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
@@ -304,6 +326,14 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/safety"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/safety"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/safety"/></url>
+  <url><loc>https://linki.ing/vs/bitly</loc><lastmod>2026-12-07</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/bitly"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/bitly"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/bitly"/></url>
+  <url><loc>https://linki.ing/vi/vs/bitly</loc><lastmod>2026-12-07</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/bitly"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/bitly"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/bitly"/></url>
 </urlset>
 `;
 
@@ -345,6 +375,10 @@ const worker = {
       if (path === '/support' && method === 'GET') return supportPage(request, env, url);
       if (path === '/docs/mcp' && method === 'GET') return mcpDocsPage(request, env, url);
       if (path === '/faq' && method === 'GET') return faqPage(request, env, url);
+      // vs is reserved. These pages are matched here, before short-link lookup.
+      if ((path === '/vs/bitly' || path === '/vi/vs/bitly') && method === 'GET') {
+        return vsBitlyPage(request, env, url, path === '/vi/vs/bitly');
+      }
       if ((path === '/safety' || path === '/vi/safety') && method === 'GET') return safetyPage(request, env, url, path === '/vi/safety');
       if (path === '/report' || path === '/vi/report') {
         if (method === 'GET') return reportPage(request, env, url, path === '/vi/report');
@@ -1559,9 +1593,7 @@ async function homePage(request, env, url, state = {}, vi = false) {
     // The shared panel grows to fill the window. On the home page that paints
     // a blank white block under the feature cards, so this page stays content height.
     mainClass: 'panel home',
-    jsonLd: vi
-      ? [appGraph(url.origin, true), faqLd('vi', FAQ_VI)]
-      : [appGraph(url.origin, false)],
+    jsonLd: vi ? [linkiGraph(url.origin), faqLd('vi', FAQ_VI)] : [linkiGraph(url.origin)],
   });
 }
 
@@ -1589,9 +1621,19 @@ function qrActions(code, downloadLabel) {
             </p>`;
 }
 
+// Q2 and Q5 (indexes 1 and 4) point at the comparison. The answer text stays
+// the same string the FAQPage JSON-LD uses.
+function faqRows(items, heading, vi) {
+  const more = vi
+    ? '<p><a href="/vi/vs/bitly">So sánh với Bitly</a></p>'
+    : '<p><a href="/vs/bitly">Linki vs Bitly</a></p>';
+  return items
+    .map(([q, a], i) => `<${heading}>${markup(q)}</${heading}><p>${markup(a)}</p>${i === 1 || i === 4 ? more : ''}`)
+    .join('');
+}
+
 async function faqPage(request, env, url) {
-  const rows = FAQ_EN.map(([q, a]) => `<h2>${markup(q)}</h2><p>${markup(a)}</p>`).join('');
-  const body = `<section class="doc" id="faq"><h1>Questions</h1>${rows}</section>`;
+  const body = `<section class="doc" id="faq"><h1>Questions</h1>${faqRows(FAQ_EN, 'h2', false)}</section>`;
   return page(FAQ_TITLE, body, {
     url,
     request,
@@ -1599,6 +1641,151 @@ async function faqPage(request, env, url) {
     owner: getOwner(request),
     review: await reviewOn(request, env),
     jsonLd: [faqWebPage(url.origin), faqLd('en', FAQ_EN)],
+  });
+}
+
+// One comparison, two languages. Bitly cells are the 30 Nov 2026 check.
+// Linki cells follow the code: QR codes are free, and Your links shows a
+// click total (daily clicks and uniques are on the link's own page).
+const VS_EN = {
+  h1: 'Linki vs Bitly',
+  shortLabel: 'Short answer:',
+  short:
+    "If you want a short link with your own name and click stats, without an account or a bill, Linki does that for free. Bitly's free plan needs an account, has no click history and shows visitors an ad page first. Bitly is the better pick if you need custom domains.",
+  columns: ['', 'Linki', 'Bitly Free', 'Bitly Core'],
+  rows: [
+    ['Account needed to make a link', 'No', 'Yes', 'Yes'],
+    ['Price', 'Free, no paid plan', '$0', '$10/month, billed yearly ($120)'],
+    ['Click stats', 'Daily clicks and unique visitors, free', 'No click history', '30 days of click data'],
+    ['Custom short link names', 'Free', '3 a month', '100 a month'],
+    ['Ad page before the destination', 'No (plain 302 redirect)', 'Yes', 'No'],
+    ['Custom domains', 'No', 'No', 'No (from Growth, $29/month)'],
+    ['QR codes', 'Yes, free', '2 a month', '5 a month'],
+    ['Use from ChatGPT or Claude', 'Yes, no account', 'Yes, with a Bitly account', 'Yes, with a Bitly account'],
+  ],
+  note: "Bitly details from bitly.com/pages/pricing and support.bitly.com, checked 30 November 2026. Plans change; see Bitly's pricing page for the latest.",
+  linkiTitle: 'When Linki is the better pick',
+  linki: [
+    ["You don't want another account.", "Paste a link and you're done. No email, no password."],
+    [
+      'You want click stats without paying.',
+      "Every Linki link shows daily clicks and daily unique visitors. Bots and link previews from chat apps aren't counted, so the numbers are people.",
+    ],
+    [
+      'You want a readable name.',
+      'Pick what comes after linki.ing/, like linki.ing/launch. Rename it later if you like, unless the link already has more than 1,000 clicks; the old name forwards to the new one.',
+    ],
+    ["You don't want an ad page in front of your link.", "Linki sends visitors straight to your page, and links don't expire."],
+    ['You work in an AI assistant.', 'Linki connects to Claude, ChatGPT and Cursor without an account.'],
+  ],
+  bitlyTitle: 'When Bitly is the better pick',
+  bitly: [
+    ['You need your own domain', ', like go.yourbrand.com. Linki only makes linki.ing links.'],
+    [
+      'You need to know where clicks come from',
+      ", such as locations or referrers. Bitly's paid plans have that; Linki doesn't record it.",
+    ],
+    ['You need a team account', ' or your list on every device. Linki keeps your list in the browser you use.'],
+  ],
+  stepsTitle: 'How to switch',
+  steps: [
+    'Open linki.ing and paste the long link you used with Bitly.',
+    'Type the name you want after linki.ing/ (optional) and press Create link.',
+    'Share the new short link. Its clicks show under Your links in the same browser.',
+  ],
+  cookie: 'Your list lives in this browser and stays as long as you keep its cookie. It renews each time you visit.',
+  cta: 'Make a short link →',
+  ctaHref: '/',
+};
+const VS_VI = {
+  h1: 'Linki và Bitly',
+  shortLabel: 'Trả lời ngắn:',
+  short:
+    'Nếu bạn cần link ngắn tự đặt tên và xem thống kê click mà không phải tạo tài khoản hay trả tiền, Linki làm được miễn phí. Gói miễn phí của Bitly bắt buộc có tài khoản, không có lịch sử click và hiện trang quảng cáo trước khi người xem đến trang đích. Bitly phù hợp hơn nếu bạn cần tên miền riêng.',
+  columns: ['', 'Linki', 'Bitly Free', 'Bitly Core'],
+  rows: [
+    ['Cần tài khoản để tạo link', 'Không', 'Có', 'Có'],
+    ['Giá', 'Miễn phí, không có gói trả phí', '0 USD', '10 USD/tháng, thanh toán theo năm (120 USD)'],
+    ['Thống kê click', 'Lượt click và người xem duy nhất theo ngày, miễn phí', 'Không có lịch sử click', 'Dữ liệu click 30 ngày'],
+    ['Tự đặt tên link', 'Miễn phí', '3 tên/tháng', '100 tên/tháng'],
+    ['Trang quảng cáo trước trang đích', 'Không (chuyển hướng 302 trực tiếp)', 'Có', 'Không'],
+    ['Tên miền riêng', 'Không', 'Không', 'Không (từ gói Growth, 29 USD/tháng)'],
+    ['Mã QR', 'Có, miễn phí', '2 mã/tháng', '5 mã/tháng'],
+    ['Dùng trong ChatGPT hoặc Claude', 'Có, không cần tài khoản', 'Có, cần tài khoản Bitly', 'Có, cần tài khoản Bitly'],
+  ],
+  note: 'Thông tin Bitly lấy từ bitly.com/pages/pricing và support.bitly.com, kiểm tra ngày 30/11/2026. Bảng giá có thể thay đổi.',
+  linkiTitle: 'Khi nào nên chọn Linki',
+  linki: [
+    ['Không muốn tạo thêm tài khoản.', 'Dán link là xong, không cần email hay mật khẩu.'],
+    [
+      'Muốn xem thống kê click mà không trả tiền.',
+      'Mỗi link trên Linki đều có số lượt click và số người xem duy nhất theo ngày. Bot và bản xem trước link trong các ứng dụng chat không được tính, nên con số là người thật.',
+    ],
+    [
+      'Muốn link dễ đọc.',
+      'Tự chọn phần sau linki.ing/, ví dụ linki.ing/khuyenmai, và đổi tên sau nếu muốn, trừ khi link đã có hơn 1.000 lượt click; tên cũ tự chuyển sang tên mới.',
+    ],
+    ['Không muốn trang quảng cáo chen trước link.', 'Linki đưa người xem thẳng đến trang của bạn, và link không hết hạn.'],
+    ['Hay làm việc với trợ lý AI.', 'Linki kết nối với Claude, ChatGPT và Cursor mà không cần tài khoản.'],
+  ],
+  bitlyTitle: 'Khi nào nên chọn Bitly',
+  bitly: [
+    ['Cần tên miền riêng', ', ví dụ go.thuonghieu.vn. Linki chỉ tạo link linki.ing.'],
+    [
+      'Cần biết click đến từ đâu',
+      ', như vị trí hay nguồn truy cập. Các gói trả phí của Bitly có tính năng này; Linki không ghi nhận.',
+    ],
+    ['Cần tài khoản cho cả nhóm', ' hoặc xem danh sách trên mọi thiết bị. Linki lưu danh sách trong trình duyệt bạn dùng.'],
+  ],
+  stepsTitle: 'Cách chuyển sang Linki',
+  steps: [
+    'Mở linki.ing và dán link dài bạn từng rút gọn bằng Bitly.',
+    'Gõ tên bạn muốn phía sau linki.ing/ (không bắt buộc) rồi bấm Tạo link.',
+    'Chia sẻ link mới. Số click hiện trong mục Your links trên cùng trình duyệt.',
+  ],
+  cookie:
+    'Danh sách link nằm trong trình duyệt này và được giữ miễn là còn cookie; cookie tự gia hạn mỗi lần bạn truy cập.',
+  cta: 'Tạo link ngắn →',
+  ctaHref: '/vi',
+};
+
+function vsItems(items) {
+  return items.map(([lead, rest]) => `<li><strong>${markup(lead)}</strong>${rest.startsWith(',') ? '' : ' '}${markup(rest.trim())}</li>`).join('');
+}
+
+function vsTable(columns, rows) {
+  const head = `<tr>${columns.map((cell) => `<th>${markup(cell)}</th>`).join('')}</tr>`;
+  const body = rows
+    .map(
+      (row) =>
+        `<tr><th scope="row">${markup(row[0])}</th>${row.slice(1).map((cell) => `<td>${markup(cell)}</td>`).join('')}</tr>`
+    )
+    .join('');
+  return `<div class="wide"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+
+async function vsBitlyPage(request, env, url, vi) {
+  const t = vi ? VS_VI : VS_EN;
+  const body = `<section class="doc">
+      <h1>${markup(t.h1)}</h1>
+      <p><strong>${markup(t.shortLabel)}</strong> ${markup(t.short)}</p>
+      ${vsTable(t.columns, t.rows)}
+      <p>${markup(t.note)}</p>
+      <h2>${markup(t.linkiTitle)}</h2>
+      <ul>${vsItems(t.linki)}</ul>
+      <h2>${markup(t.bitlyTitle)}</h2>
+      <ul>${vsItems(t.bitly)}</ul>
+      <h2>${markup(t.stepsTitle)}</h2>
+      <ol>${t.steps.map((step) => `<li>${markup(step)}</li>`).join('')}</ol>
+      <p>${markup(t.cookie)}</p>
+      <p><a href="${t.ctaHref}">${markup(t.cta)}</a></p>
+    </section>`;
+  return page(t.h1, body, {
+    url,
+    request,
+    env,
+    owner: getOwner(request),
+    review: await reviewOn(request, env),
   });
 }
 
@@ -2527,22 +2714,32 @@ function gaHead(linkCreated, nonce, traffic) {
 // card is never blank.
 const SEO = {
   '/': {
-    description:
-      'Free URL shortener with no account. Choose your own short link name, see how many people click, no ads, no paid plan.',
+    description: HOME_DESCRIPTION,
     hreflang: true,
     locale: 'en_US',
+    imageAlt: EN_LINE,
   },
   '/vi': {
-    description:
-      'Rút gọn link miễn phí, không cần tài khoản. Tự đặt tên link ngắn, xem bao nhiêu người đã bấm, không quảng cáo, không gói trả phí.',
+    description: VI_DESCRIPTION,
     hreflang: true,
     locale: 'vi_VN',
     lang: 'vi',
+    imageAlt: VI_LINE,
   },
   '/faq': {
-    description:
-      "Answers about Linki: free URL shortener with no account, free custom names, daily click stats, no ads, links that don't expire.",
+    description: FAQ_DESCRIPTION,
     locale: 'en_US',
+  },
+  '/vs/bitly': {
+    description: `${EN_LINE}. How Linki compares with Bitly Free and Bitly Core.`,
+    hreflang: ['/vs/bitly', '/vi/vs/bitly'],
+    locale: 'en_US',
+  },
+  '/vi/vs/bitly': {
+    description: `${VI_LINE}. So sánh Linki với Bitly Free và Bitly Core.`,
+    hreflang: ['/vs/bitly', '/vi/vs/bitly'],
+    locale: 'vi_VN',
+    lang: 'vi',
   },
   '/privacy': {
     description:
@@ -2593,8 +2790,9 @@ function seoHead(title, url, { index = false, jsonLd = '' } = {}) {
     : '';
   const alternates = seo && seo.hreflang ? `${hreflangTags(origin, Array.isArray(seo.hreflang) ? seo.hreflang : undefined)}\n` : '';
   const locale = seo ? seo.locale : 'en_US';
+  const imageAlt = seo && seo.imageAlt ? seo.imageAlt : SHARE_IMAGE_ALT;
   return `${robots}${own}${alternates}<meta property="og:type" content="website">
-<meta property="og:site_name" content="Linki">
+<meta property="og:site_name" content="${attr(SITE_NAME)}">
 <meta property="og:locale" content="${locale}">
 <meta property="og:title" content="${attr(title)}">
 <meta property="og:description" content="${attr(description)}">
@@ -2602,7 +2800,7 @@ function seoHead(title, url, { index = false, jsonLd = '' } = {}) {
 <meta property="og:image" content="${attr(image)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="${attr(SHARE_IMAGE_ALT)}">
+<meta property="og:image:alt" content="${attr(imageAlt)}">
 <meta property="og:image:type" content="image/png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${attr(title)}">
@@ -2630,18 +2828,18 @@ function contentSecurityPolicy(nonce, formAction = '') {
 }
 
 // Pages that exist in both languages: the footer links to the other one.
-const LANG_PAIRS = { '/': '/vi', '/safety': '/vi/safety', '/report': '/vi/report' };
+const LANG_PAIRS = { '/': '/vi', '/safety': '/vi/safety', '/report': '/vi/report', '/vs/bitly': '/vi/vs/bitly' };
 const LANG_PAIRS_VI = Object.fromEntries(Object.entries(LANG_PAIRS).map(([en, vi]) => [vi, en]));
 
 function siteFooter(path, lang = 'en') {
   if (lang === 'vi') {
     let links =
-      '<a href="/docs/mcp">Kết nối agent</a><a href="/privacy">Quyền riêng tư</a><a href="/support">Hỗ trợ</a><a href="/vi/safety">An toàn</a><a href="/vi/report">Báo cáo link</a>';
+      '<a href="/docs/mcp">Kết nối agent</a><a href="/privacy">Quyền riêng tư</a><a href="/support">Hỗ trợ</a><a href="/vi/safety">An toàn</a><a href="/vi/report">Báo cáo link</a><a href="/vi/vs/bitly">So sánh với Bitly</a>';
     if (LANG_PAIRS_VI[path]) links += `<a href="${LANG_PAIRS_VI[path]}">English</a>`;
     return `<footer class="sitefoot">${links}</footer>`;
   }
   let links =
-    '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/support">Support</a><a href="/safety">Safety</a><a href="/report">Report a link</a>';
+    '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/support">Support</a><a href="/safety">Safety</a><a href="/report">Report a link</a><a href="/vs/bitly">Linki vs Bitly</a>';
   if (path === '/') links += '<a href="/faq">FAQ</a>';
   if (LANG_PAIRS[path]) links += `<a href="${LANG_PAIRS[path]}">Tiếng Việt</a>`;
   return `<footer class="sitefoot">${links}</footer>`;
@@ -2655,7 +2853,10 @@ function page(title, body, { owner, url, status = 200, linkCreated = false, mcpT
   // Listed pages are indexable when the response is the page itself. A query
   // or an error stays out. Every other page stays noindex unless a caller asks.
   const indexable = SEO[path] ? status === 200 && !url.search : index;
-  const fullTitle = title.startsWith('Linki —') || title.startsWith('Linki FAQ:') ? title : `${title} — Linki`;
+  const fullTitle =
+    title === EN_LINE || title === VI_LINE || title.startsWith(`${EN_LINE}:`) || title.includes(SITE_NAME)
+      ? title
+      : `${title} — ${SITE_NAME}`;
   const bodyClasses = [review ? 'review-on' : '', bodyClass].filter(Boolean).join(' ');
   const linksNav = lang === 'vi' ? 'Link của bạn' : 'Your links';
   const html = `<!doctype html>
@@ -3961,8 +4162,7 @@ function attr(value) {
 }
 
 function faqDetails(items) {
-  const rows = items.map(([q, a]) => `<h3>${markup(q)}</h3><p>${markup(a)}</p>`).join('');
-  return `<details class="faq"><summary>Câu hỏi thường gặp</summary>${rows}</details>`;
+  return `<details class="faq"><summary>Câu hỏi thường gặp</summary>${faqRows(items, 'h3', true)}</details>`;
 }
 
 function jsonLdScripts(blocks, nonce) {
@@ -3975,71 +4175,48 @@ function jsonLdScripts(blocks, nonce) {
     .join('\n');
 }
 
-function appGraph(origin, vi) {
-  const org = `${origin}/#org`;
-  const app = vi
-    ? {
-        description:
-          'Rút gọn link miễn phí, không cần tài khoản. Tự đặt tên sau linki.ing/, xem số người bấm, không quảng cáo, không có gói trả phí.',
-        featureList: [
-          'Không cần đăng ký hay email',
-          'Đặt tên link tùy chỉnh miễn phí',
-          'Xem lượt click và người xem duy nhất theo ngày miễn phí (không tính bot và link preview)',
-          'Chuyển hướng 302 trực tiếp, không trang quảng cáo',
-          'Link không hết hạn',
-          'Dùng được trong Claude, ChatGPT và Cursor qua MCP',
-        ],
-        inLanguage: 'vi',
-        id: `${origin}/vi#app`,
-        url: `${origin}/vi`,
-      }
-    : {
-        description:
-          'Free URL shortener with no account. Choose a custom name after linki.ing/, see daily clicks, no ads, no paid plan, links that do not expire.',
-        featureList: [
-          'No sign-up or email',
-          'Free custom short link names',
-          'Free daily clicks and daily unique visitors per link (bots and link previews not counted)',
-          'Plain 302 redirect, no ad page',
-          'Links do not expire',
-          'Works with Claude, ChatGPT and Cursor via MCP',
-        ],
-        inLanguage: 'en',
-        id: `${origin}/#app`,
-        url: `${origin}/`,
-      };
+// One entity for the product and the organisation. The same graph is on / and /vi.
+// The description is the English line on both pages. featureList is the live English list.
+const LINKI_FEATURES = [
+  'No sign-up or email',
+  'Free custom short link names',
+  'Free daily clicks and daily unique visitors per link (bots and link previews not counted)',
+  'Plain 302 redirect, no ad page',
+  'Links do not expire',
+  'Works with Claude, ChatGPT and Cursor via MCP',
+];
+
+function linkiGraph(origin) {
+  const id = `${origin}/#linki`;
   return {
     '@context': 'https://schema.org',
     '@graph': [
       {
-        '@type': 'Organization',
-        '@id': org,
+        '@type': ['Organization', 'SoftwareApplication'],
+        '@id': id,
         name: 'Linki',
+        alternateName: ['linki.ing', 'Linki link shortener'],
         url: `${origin}/`,
         logo: `${origin}/icon-512.png`,
+        image: `${origin}/og.png`,
         sameAs: [REPO_URL],
+        description: EN_LINE,
+        disambiguatingDescription:
+          'Not related to the Linki bookmark app, the Linki SEO tool, Linki Vietnam logistics, or Linkly.',
+        applicationCategory: 'UtilitiesApplication',
+        operatingSystem: 'Web',
+        inLanguage: ['en', 'vi'],
+        license: 'https://opensource.org/licenses/MIT',
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        featureList: LINKI_FEATURES,
       },
       {
         '@type': 'WebSite',
         '@id': `${origin}/#website`,
-        name: 'Linki',
+        name: SITE_NAME,
         url: `${origin}/`,
         inLanguage: ['en', 'vi'],
-        publisher: { '@id': org },
-      },
-      {
-        '@type': 'SoftwareApplication',
-        '@id': app.id,
-        name: 'Linki',
-        url: app.url,
-        description: app.description,
-        applicationCategory: 'UtilitiesApplication',
-        operatingSystem: 'Web',
-        inLanguage: app.inLanguage,
-        image: `${origin}/og.png`,
-        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-        featureList: app.featureList,
-        publisher: { '@id': org },
+        publisher: { '@id': id },
       },
     ],
   };
@@ -4066,7 +4243,7 @@ function faqWebPage(origin) {
     url: `${origin}/faq`,
     name: FAQ_TITLE,
     inLanguage: 'en',
-    about: { '@id': `${origin}/#app` },
+    about: { '@id': `${origin}/#linki` },
     isPartOf: { '@id': `${origin}/#website` },
   };
 }
@@ -7154,7 +7331,11 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;wi
 .doc h1{font-size:36px}
 .doc h2{margin-top:28px;font-size:22px}
 .doc p,.doc li{margin-top:10px}
-.doc ul{margin:0;padding-left:1.2em}
+.doc ul,.doc ol{margin:0;padding-left:1.2em}
+.doc .wide{overflow-x:auto;margin-top:16px}
+.doc table{border-collapse:collapse;width:100%;font-size:14px}
+.doc th,.doc td{padding:8px 12px 8px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.doc th{font-weight:600}
 .doc code{font-family:var(--mono);font-size:.92em}
 .faq{margin-top:36px;padding-top:22px;border-top:1px solid var(--line-soft)}
 .faq summary{cursor:pointer;font:700 18px/1.3 var(--display)}
