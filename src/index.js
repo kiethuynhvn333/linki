@@ -173,6 +173,7 @@ const ROBOTS_TXT = [
   'Allow: /vi/vs/bitly$',
   'Allow: /vi/vs/bitly?',
   'Allow: /llms.txt$',
+  'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
   'Allow: /sitemap.xml$',
   'Allow: /og.png',
   'Allow: /apple-touch-icon.png',
@@ -216,6 +217,7 @@ const ROBOTS_TXT = [
   'Allow: /vi/vs/bitly$',
   'Allow: /vi/vs/bitly?',
   'Allow: /llms.txt$',
+  'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
   'Allow: /sitemap.xml$',
   'Allow: /og.png',
   'Allow: /icon-512.png',
@@ -270,6 +272,9 @@ const ROBOTS_TXT = [
   'Allow: /',
 ].join('\n');
 
+// IndexNow fetches this key at the site root. The key is public.
+const INDEXNOW_KEY = 'd0dadac8aba746f7a422451c61f0e769';
+
 // Public copy for answer engines. Same facts as the site: no account, a
 // one-year cookie that renews on each visit, links that do not expire.
 const LLMS_TXT = `# Linki (linki.ing) – free link shortener, no sign-up
@@ -306,15 +311,15 @@ Key facts:
 const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
-  <url><loc>https://linki.ing/</loc><lastmod>2026-11-30</lastmod>
+  <url><loc>https://linki.ing/</loc><lastmod>2026-12-07</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
-  <url><loc>https://linki.ing/vi</loc><lastmod>2026-11-30</lastmod>
+  <url><loc>https://linki.ing/vi</loc><lastmod>2026-12-07</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
-  <url><loc>https://linki.ing/faq</loc><lastmod>2026-11-30</lastmod></url>
+  <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-07</lastmod></url>
   <url><loc>https://linki.ing/docs/mcp</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/privacy</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/support</loc><lastmod>2026-11-25</lastmod></url>
@@ -387,6 +392,8 @@ const worker = {
       if (path === '/vi' && method === 'GET') return homePage(request, env, url, {}, true);
       if (path === '/llms.txt' && method === 'GET') return staticText(LLMS_TXT, 'text/plain; charset=utf-8');
       if (path === '/sitemap.xml' && method === 'GET') return staticText(SITEMAP_XML, 'application/xml; charset=utf-8');
+      // Before short-link lookup. A short code cannot contain a dot.
+      if (path === `/${INDEXNOW_KEY}.txt` && method === 'GET') return staticText(INDEXNOW_KEY, 'text/plain; charset=utf-8');
       if (path === '/' && method === 'GET') return homePage(request, env, url);
       if (path === '/create' && method === 'POST') return createLink(request, env, url);
       if (path === '/links' && method === 'GET') return linksPage(request, env, url);
