@@ -471,6 +471,7 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /vi/vs/bitly$',
       'Allow: /vi/vs/bitly?',
       'Allow: /llms.txt$',
+      'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
       'Allow: /sitemap.xml$',
       'Allow: /og.png',
       'Allow: /apple-touch-icon.png',
@@ -514,6 +515,7 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /vi/vs/bitly$',
       'Allow: /vi/vs/bitly?',
       'Allow: /llms.txt$',
+      'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
       'Allow: /sitemap.xml$',
       'Allow: /og.png',
       'Allow: /icon-512.png',
@@ -593,6 +595,7 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['GPTBot', '/vi?x=1', true],
     ['GPTBot', '/faq', true],
     ['GPTBot', '/llms.txt', true],
+    ['GPTBot', '/d0dadac8aba746f7a422451c61f0e769.txt', true],
     ['GPTBot', '/sitemap.xml', true],
     ['GPTBot', '/vs/bitly', true],
     ['GPTBot', '/vs/bitly?x=1', true],
@@ -601,6 +604,7 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['*', '/faq', true],
     ['*', '/faq?x=1', true],
     ['*', '/llms.txt', true],
+    ['*', '/d0dadac8aba746f7a422451c61f0e769.txt', true],
     ['*', '/vs/bitly', true],
     ['*', '/vs/bitly?x=1', true],
     ['*', '/vi/vs/bitly', true],
@@ -1096,6 +1100,28 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
   assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 18);
   assert.match(xml, /hreflang="x-default" href="https:\/\/linki\.ing\/vs\/bitly"/);
   assert.match(text, /https:\/\/linki\.ing\/safety/);
+  const lastmod = Object.fromEntries(
+    [...xml.matchAll(/<loc>(.*?)<\/loc><lastmod>(.*?)<\/lastmod>/g)].map((m) => [m[1], m[2]])
+  );
+  assert.equal(lastmod['https://linki.ing/'], '2026-12-07');
+  assert.equal(lastmod['https://linki.ing/vi'], '2026-12-07');
+  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-07');
+});
+
+test('the IndexNow key file is the key, and both crawler groups may read it', async () => {
+  const key = 'd0dadac8aba746f7a422451c61f0e769';
+  const res = await request(`/${key}.txt`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(await res.text(), key);
+  const head = await request(`/${key}.txt`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('Content-Type'), 'text/plain; charset=utf-8');
+  assert.equal(await head.text(), '');
+
+  const robots = await (await request('/robots.txt')).text();
+  assert.equal(robotsAllows(robots, '*', `/${key}.txt`), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', `/${key}.txt`), true);
 });
 
 test('the Linki vs Bitly pages are indexable in both languages', async () => {
