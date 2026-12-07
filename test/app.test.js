@@ -808,6 +808,64 @@ test('http and www visitors are sent to the https bare domain', async () => {
   assert.equal((await request('/', { origin: 'http://localhost:8787' })).status, 200);
 });
 
+test('http becomes https, and a trailing slash is removed, before routing', async () => {
+  const upgraded = await request('/faq?x=1', { origin: 'http://linki.test' });
+  assert.equal(upgraded.status, 301);
+  assert.equal(upgraded.headers.get('Location'), 'https://linki.test/faq?x=1');
+  const head = await request('/privacy', { method: 'HEAD', origin: 'http://linki.test' });
+  assert.equal(head.status, 301);
+  assert.equal(head.headers.get('Location'), 'https://linki.test/privacy');
+  assert.equal(await head.text(), '');
+  assert.equal((await request('/faq', { origin: 'http://127.0.0.1:8787' })).status, 200);
+  assert.equal((await request('/', { origin: 'http://localhost:8787' })).status, 200);
+
+  const slashed = [
+    ['/vi/', '/vi'],
+    ['/faq/', '/faq'],
+    ['/safety/', '/safety'],
+    ['/vi/safety/', '/vi/safety'],
+    ['/privacy/', '/privacy'],
+    ['/support/', '/support'],
+    ['/docs/mcp/', '/docs/mcp'],
+    ['/vs/bitly/', '/vs/bitly'],
+    ['/vi/vs/bitly/', '/vi/vs/bitly'],
+  ];
+  for (const [path, location] of slashed) {
+    const res = await request(path);
+    assert.equal(res.status, 301, path);
+    assert.equal(res.headers.get('Location'), `https://linki.test${location}`, path);
+    const queried = await request(`${path}?x=1`);
+    assert.equal(queried.headers.get('Location'), `https://linki.test${location}?x=1`, path);
+  }
+  const doubled = await request('/faq//');
+  assert.equal(doubled.status, 301);
+  assert.equal(doubled.headers.get('Location'), 'https://linki.test/faq');
+  const headSlash = await request('/vs/bitly/', { method: 'HEAD' });
+  assert.equal(headSlash.status, 301);
+  assert.equal(headSlash.headers.get('Location'), 'https://linki.test/vs/bitly');
+
+  const root = await request('/');
+  assert.equal(root.status, 200);
+  assert.equal(root.headers.get('Location'), null);
+  const rootQuery = await request('/?x=1');
+  assert.equal(rootQuery.status, 200);
+  assert.equal(rootQuery.headers.get('Location'), null);
+
+  const posted = await request('/faq/', {
+    method: 'POST',
+    body: 'a=1',
+    headers: { Origin: ORIGIN, 'Content-Type': 'application/x-www-form-urlencoded' },
+  });
+  assert.notEqual(posted.status, 301);
+  assert.equal(posted.headers.get('Location'), null);
+  const created = await post('/create/', { url: 'https://example.com/slash' });
+  assert.notEqual(created.status, 301);
+  assert.equal(created.headers.get('Location'), null);
+  const reported = await post('/vi/report/', { link: 'nope', reason: 'gambling' });
+  assert.notEqual(reported.status, 301);
+  assert.equal(reported.headers.get('Location'), null);
+});
+
 test('the homepage shows the headline, the four selling points and no footer statement', async () => {
   const html = await (await request('/')).text();
   assert.match(html, /<h1>a very good alternative to <span class="hl">bitly<\/span><\/h1>/);
@@ -3918,7 +3976,10 @@ test('a QR scan redirects like the short link, and the images are public', async
   assert.equal((await request('/qr/doesnotexist.svg')).status, 404);
   assert.equal((await request(`/qr/${code}.gif`)).status, 404);
   assert.equal((await request('/q/doesnotexist')).status, 404);
-  assert.equal((await request(`/q/${code}/`)).status, 404);
+  // A trailing slash is a crawl redirect, not a scan, so it is not counted.
+  const slashedScan = await request(`/q/${code}/`);
+  assert.equal(slashedScan.status, 301);
+  assert.equal(slashedScan.headers.get('Location'), `https://linki.test/q/${code}`);
 
   // Capitals in the path are the same link.
   const upper = await request(`/Q/${code.toUpperCase()}`, { headers: { 'User-Agent': 'curl/8.4.0' } });

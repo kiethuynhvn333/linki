@@ -146,7 +146,7 @@ const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><d
 // Search engines and the named AI crawlers may read the public pages and the
 // share images. Short links stay closed. A crawler that matches a named group
 // ignores *, so the AI group repeats the public allowlist (RFC 9309). The
-// /vs/bitly and /vi/vs/bitly are public, same $ and ? lines as /faq. Link-preview
+// /vs/bitly and /vi/vs/bitly are on the public allowlist, same $ and ? lines as /faq, in both the * group and the AI group. Link-preview
 // crawlers may read short links and the homepage. Private routes stay closed.
 // A rule is a prefix, so each private route ends with `$` (the URL ends there)
 // and has a `?` line for that same path with a query. `$` does not match a
@@ -344,7 +344,7 @@ const worker = {
     // HEAD is routed like GET (the runtime drops the body), so uptime checks see the real status.
     const method = request.method === 'HEAD' ? 'GET' : request.method;
     try {
-      const moved = canonicalRedirect(url);
+      const moved = canonicalRedirect(url, method);
       if (moved) return moved;
       // Agent routes carry REVIEW_KEY in the path and skip the Origin check,
       // the same way /mcp/<token> does. They 404 with everything else when the secret is unset.
@@ -453,15 +453,31 @@ function isLocalHost(hostname) {
   );
 }
 
-// Send http:// and www. visitors to the https:// bare domain.
-function canonicalRedirect(url) {
-  if (isLocalHost(url.hostname)) return null;
-  const host = url.hostname.startsWith('www.') ? url.hostname.slice(4) : url.hostname;
-  if (url.protocol === 'https:' && host === url.hostname) return null;
+// Before any route. HEAD has already been folded into GET.
+// http -> https is GET/HEAD only, and skipped on localhost and 127.0.0.1,
+// because Cloudflare's Always Use HTTPS is off and wrangler dev speaks http.
+// A GET/HEAD path other than / that ends in slashes loses them. The query stays.
+// POST is left alone, including /create, /report and /mcp/<token>.
+// www still folds to the bare https host for every method.
+function canonicalRedirect(url, method) {
+  const read = method === 'GET';
+  const local = isLocalHost(url.hostname);
+  const bare = url.hostname.startsWith('www.') ? url.hostname.slice(4) : url.hostname;
+  let protocol = url.protocol;
+  let host = url.host;
+  let path = url.pathname;
+  if (!local && bare !== url.hostname) {
+    protocol = 'https:';
+    host = bare;
+  } else if (read && !local && protocol === 'http:') {
+    protocol = 'https:';
+  }
+  if (read && path.length > 1 && path.endsWith('/')) path = path.replace(/\/+$/, '') || '/';
+  if (protocol === url.protocol && host === url.host && path === url.pathname) return null;
   return new Response(null, {
     status: 301,
     headers: {
-      Location: `https://${host}${url.pathname}${url.search}`,
+      Location: `${protocol}//${host}${path}${url.search}`,
       'Cache-Control': 'public, max-age=3600',
     },
   });
