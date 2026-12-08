@@ -107,13 +107,17 @@ const DATACENTERS = [
 ];
 const DATACENTER_ASNS = new Set(DATACENTERS.flatMap((row) => row.asns));
 const DATACENTER_ORGS = DATACENTERS.flatMap((row) => row.orgs);
-// The name is always paired with the domain. The en dash is part of the line.
+// Hidden signals pair the name with the domain. The en dash is part of that
+// line. The browser tab leaves the domain out: home and /vi have their own
+// lines, and every other page ends with "Linki".
 const EN_LINE = 'Linki (linki.ing) – free link shortener, no sign-up';
 const VI_LINE = 'Linki (linki.ing) – rút gọn link miễn phí, không cần đăng ký';
 const SITE_NAME = 'Linki (linki.ing)';
-const HOME_TITLE = EN_LINE;
-const VI_TITLE = VI_LINE;
-const FAQ_TITLE = `${EN_LINE}: FAQ`;
+const HOME_TITLE = 'Linki – free link shortener with custom names';
+const VI_TITLE = 'Linki – rút gọn và đặt tên link miễn phí';
+// The FAQ tab drops the domain. The WebPage name in JSON-LD keeps the canonical line.
+const FAQ_TITLE = 'Linki – free link shortener, no sign-up: FAQ';
+const FAQ_LD_NAME = `${EN_LINE}: FAQ`;
 const HOME_DESCRIPTION =
   'Linki (linki.ing) – free link shortener, no sign-up. Free click stats, free custom names, plain 302 redirect, no ads. Links never expire.';
 const VI_DESCRIPTION =
@@ -2868,6 +2872,18 @@ function siteFooter(path, lang = 'en') {
   return `<footer class="sitefoot">${links}</footer>`;
 }
 
+// The tab, og:title and twitter:title never show "(linki.ing)". A title that
+// is only the canonical line uses the home line. A title that still carries
+// the domain (the FAQ line) keeps its words and drops the domain. Every other
+// page ends with "Linki".
+function tabTitle(title) {
+  if (title === EN_LINE || title === HOME_TITLE) return HOME_TITLE;
+  if (title === VI_LINE || title === VI_TITLE) return VI_TITLE;
+  if (title === FAQ_LD_NAME || title === FAQ_TITLE) return FAQ_TITLE;
+  const bare = title.includes(SITE_NAME) ? title.replaceAll(SITE_NAME, 'Linki') : title;
+  return `${bare} — Linki`;
+}
+
 function page(title, body, { owner, url, status = 200, linkCreated = false, mcpToken, index = false, review = false, request, env, formAction = '', mainClass = 'panel', bodyClass = '', extraScript = '', jsonLd = null, lang: langOverride = '' } = {}) {
   const nonce = base64url(crypto.getRandomValues(new Uint8Array(16)));
   const traffic = request ? classifyTraffic(request, env || {}) : 'human';
@@ -2876,10 +2892,7 @@ function page(title, body, { owner, url, status = 200, linkCreated = false, mcpT
   // Listed pages are indexable when the response is the page itself. A query
   // or an error stays out. Every other page stays noindex unless a caller asks.
   const indexable = SEO[path] ? status === 200 && !url.search : index;
-  const fullTitle =
-    title === EN_LINE || title === VI_LINE || title.startsWith(`${EN_LINE}:`) || title.includes(SITE_NAME)
-      ? title
-      : `${title} — ${SITE_NAME}`;
+  const fullTitle = tabTitle(title);
   const bodyClasses = [review ? 'review-on' : '', bodyClass].filter(Boolean).join(' ');
   const linksNav = lang === 'vi' ? 'Link của bạn' : 'Your links';
   const html = `<!doctype html>
@@ -4264,7 +4277,7 @@ function faqWebPage(origin) {
     '@type': 'WebPage',
     '@id': `${origin}/faq#page`,
     url: `${origin}/faq`,
-    name: FAQ_TITLE,
+    name: FAQ_LD_NAME,
     inLanguage: 'en',
     about: { '@id': `${origin}/#linki` },
     isPartOf: { '@id': `${origin}/#website` },
