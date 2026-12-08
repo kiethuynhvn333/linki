@@ -482,6 +482,8 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /icon.png',
       'Allow: /privacy$',
       'Allow: /privacy?',
+      'Allow: /terms$',
+      'Allow: /terms?',
       'Allow: /support$',
       'Allow: /support?',
       'Allow: /docs/mcp$',
@@ -521,6 +523,8 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /icon-512.png',
       'Allow: /privacy$',
       'Allow: /privacy?',
+      'Allow: /terms$',
+      'Allow: /terms?',
       'Allow: /support$',
       'Allow: /support?',
       'Allow: /docs/mcp$',
@@ -594,6 +598,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['GPTBot', '/vi', true],
     ['GPTBot', '/vi?x=1', true],
     ['GPTBot', '/faq', true],
+    ['GPTBot', '/terms', true],
+    ['GPTBot', '/terms?x=1', true],
+    ['*', '/terms', true],
+    ['*', '/terms?x=1', true],
     ['GPTBot', '/llms.txt', true],
     ['GPTBot', '/d0dadac8aba746f7a422451c61f0e769.txt', true],
     ['GPTBot', '/sitemap.xml', true],
@@ -822,6 +830,10 @@ test('http becomes https, and a trailing slash is removed, before routing', asyn
   assert.equal(head.status, 301);
   assert.equal(head.headers.get('Location'), 'https://linki.test/privacy');
   assert.equal(await head.text(), '');
+  const termsHead = await request('/terms', { method: 'HEAD', origin: 'http://linki.test' });
+  assert.equal(termsHead.status, 301);
+  assert.equal(termsHead.headers.get('Location'), 'https://linki.test/terms');
+  assert.equal(await termsHead.text(), '');
   assert.equal((await request('/faq', { origin: 'http://127.0.0.1:8787' })).status, 200);
   assert.equal((await request('/', { origin: 'http://localhost:8787' })).status, 200);
 
@@ -831,6 +843,7 @@ test('http becomes https, and a trailing slash is removed, before routing', asyn
     ['/safety/', '/safety'],
     ['/vi/safety/', '/vi/safety'],
     ['/privacy/', '/privacy'],
+    ['/terms/', '/terms'],
     ['/support/', '/support'],
     ['/docs/mcp/', '/docs/mcp'],
     ['/vs/bitly/', '/vs/bitly'],
@@ -1055,6 +1068,7 @@ test('public pages have their own title, description and canonical URL', async (
     ['/vi', 'Linki – rút gọn và đặt tên link miễn phí', 'tự đặt tên link'],
     ['/faq', 'Linki – free link shortener, no sign-up: FAQ', 'links that do not expire'],
     ['/privacy', 'Privacy — Linki', 'no raw IP addresses'],
+    ['/terms', 'Terms — Linki', 'provided as is'],
     ['/support', 'Support — Linki', 'no email support'],
     ['/docs/mcp', 'Connect an agent — Linki', 'Connect Linki to Claude, ChatGPT or Cursor'],
   ];
@@ -1101,6 +1115,7 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
     'https://linki.ing/faq',
     'https://linki.ing/docs/mcp',
     'https://linki.ing/privacy',
+    'https://linki.ing/terms',
     'https://linki.ing/support',
     'https://linki.ing/safety',
     'https://linki.ing/vi/safety',
@@ -1117,6 +1132,8 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
   assert.equal(lastmod['https://linki.ing/'], '2026-12-07');
   assert.equal(lastmod['https://linki.ing/vi'], '2026-12-07');
   assert.equal(lastmod['https://linki.ing/faq'], '2026-12-07');
+  assert.equal(lastmod['https://linki.ing/terms'], '2026-12-08');
+  assert.match(text, /- \[Terms\]\(https:\/\/linki\.ing\/terms\): how you can use Linki/);
 });
 
 test('the IndexNow key file is the key, and both crawler groups may read it', async () => {
@@ -1207,6 +1224,7 @@ test('the domain stays in hidden name signals and leaves the tab title', async (
     ['/vi', 'Linki – rút gọn và đặt tên link miễn phí', `${viLine}. Xem lượt click miễn phí, tự đặt tên link, chuyển hướng 302, không quảng cáo. Link không hết hạn.`],
     ['/faq', 'Linki – free link shortener, no sign-up: FAQ', `${enLine}. Answers about free click stats, custom names, no account, and links that do not expire.`],
     ['/privacy', 'Privacy — Linki', 'What Linki stores'],
+    ['/terms', 'Terms — Linki', 'Terms for Linki'],
     ['/support', 'Support — Linki', 'How to get help with Linki'],
     ['/safety', 'How Linki keeps links safe — Linki', 'How Linki keeps short links safe'],
     ['/docs/mcp', 'Connect an agent — Linki', 'Connect Linki to Claude'],
@@ -2348,14 +2366,53 @@ test('initialize tells every client to ask once, and elicitation uses the same w
 
   const tools = (await rpc(token, 'tools/list')).json.result.tools;
   const create = tools.find((tool) => tool.name === 'create_link');
-  assert.ok(create.description.includes(TRACK_QUESTION));
-  assert.ok(create.description.includes(SAVE_OFFER));
+  assert.equal(create.description.includes(TRACK_QUESTION), false);
+  assert.equal(create.description.includes(SAVE_OFFER), false);
+  assert.equal(create.description.includes(CAMPAIGN_OFFER), false);
   assert.ok(create.description.includes('10 links an hour and 25 a day'));
+  assert.match(instructions, /Tell the user why in their language/);
+  assert.match(instructions, /Do not retry with a different address for the same site/);
+  assert.match(instructions, /pass that name as campaign/);
   assert.match(tools.find((tool) => tool.name === 'list_links').description, /Unique visitors are counted once per link per day/);
   assert.match(tools.find((tool) => tool.name === 'link_report').description, /days defaults to 30/);
   assert.match(tools.find((tool) => tool.name === 'clicks_summary').description, /days defaults to 7/);
   const removed = await rpc(token, 'tools/call', { name: 'delete_campaign', arguments: { name: 'spring-sale' } });
   assert.equal(removed.json.error.message, 'Unknown tool');
+});
+
+function collectDescriptions(node, found = []) {
+  if (!node || typeof node !== 'object') return found;
+  if (typeof node.description === 'string') found.push(node.description);
+  for (const value of Object.values(node)) {
+    if (value && typeof value === 'object') collectDescriptions(value, found);
+  }
+  return found;
+}
+
+test('public tool descriptions do not tell the model what to do', async () => {
+  const { token } = await connector();
+  const tools = (await rpc(token, 'tools/list')).json.result.tools;
+  const phrases = ['ask the user', 'before you call', 'offer it', 'ask nothing else', 'use the real name', 'call it with'];
+  assert.ok(tools.length > 0);
+  for (const tool of tools) {
+    const texts = collectDescriptions(tool);
+    assert.ok(texts.length > 0, tool.name);
+    for (const text of texts) {
+      const lower = text.toLowerCase();
+      for (const phrase of phrases) {
+        assert.equal(lower.includes(phrase), false, `${tool.name} includes "${phrase}"`);
+      }
+    }
+  }
+  const listed = tools.find((tool) => tool.name === 'list_campaigns');
+  assert.equal(listed.description.includes(CAMPAIGN_OFFER), false);
+  const init = await rpc(token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  assert.equal(init.json.result.serverInfo.version, '0.4.1');
+  assert.equal(
+    init.json.result.serverInfo.description,
+    'Linki is a free link shortener with no sign-up: create short links and campaigns, read people-only click and unique counts for the browser that approved this connection, and fetch QR codes for public short links.'
+  );
+  assert.equal(tools.find((tool) => tool.name === 'get_qr_code').annotations.openWorldHint, true);
 });
 
 test('initialize lists connector icons at https URLs that resolve', async () => {
@@ -2372,7 +2429,9 @@ test('initialize lists connector icons at https URLs that resolve', async () => 
   assert.deepEqual(init.json.result.serverInfo, {
     name: 'Linki',
     title: 'Linki',
-    version: '0.4.0',
+    version: '0.4.1',
+    description:
+      'Linki is a free link shortener with no sign-up: create short links and campaigns, read people-only click and unique counts for the browser that approved this connection, and fetch QR codes for public short links.',
     websiteUrl: ORIGIN,
     icons,
   });
@@ -3363,6 +3422,42 @@ test('privacy, support, and the connector docs are public pages', async () => {
   assert.match(docs, /create_link/);
 });
 
+test('/terms returns the terms page, and HEAD matches GET', async () => {
+  const get = await request('/terms');
+  assert.equal(get.status, 200);
+  const html = await get.text();
+  assert.match(html, /<title>Terms — Linki<\/title>/);
+  assert.match(html, /<h1>Terms<\/h1>/);
+  assert.match(html, /Last updated 2026-12-08/);
+  assert.match(html, /provided as is, with no warranty and no promise of uptime/);
+  assert.match(html, /No account is needed\. Links are tied to your browser by a cookie/);
+  assert.match(html, /Short links are public/);
+  assert.match(html, /phishing, malware, spam, illegal content, or to hide where a link goes/);
+  assert.match(html, /href="\/report"/);
+  assert.match(html, /20 an hour and 50 a day/);
+  assert.match(html, /10 an hour and 25 a day/);
+  assert.match(html, /href="\/privacy">privacy page<\/a>/);
+  assert.match(html, /href="\/support">Support<\/a>/);
+  assert.match(html, /GitHub issues/);
+  assert.match(html, /<footer class="sitefoot">.*<a href="\/privacy">Privacy<\/a><a href="\/terms">Terms<\/a>/);
+  assert.doesNotMatch(html, /name="robots"/);
+
+  const head = await request('/terms', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('Content-Type'), get.headers.get('Content-Type'));
+  assert.equal(await head.text(), '');
+
+  const home = await (await request('/')).text();
+  assert.match(home, /<a href="\/privacy">Privacy<\/a><a href="\/terms">Terms<\/a>/);
+  const sitemap = await (await request('/sitemap.xml')).text();
+  assert.match(sitemap, /<loc>https:\/\/linki\.ing\/terms<\/loc><lastmod>2026-12-08<\/lastmod>/);
+  const robots = await (await request('/robots.txt')).text();
+  assert.equal(robotsAllows(robots, '*', '/terms'), true);
+  assert.equal(robotsAllows(robots, '*', '/terms?x=1'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/terms'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/terms?x=1'), true);
+});
+
 test('an unauthenticated /mcp answers 401 with protected-resource metadata', async () => {
   const res = await request('/mcp', {
     method: 'POST',
@@ -4233,6 +4328,7 @@ test('the connector returns QR codes for any live link, and reports qr_scans', a
   const tool = tools.find((t) => t.name === 'get_qr_code');
   assert.ok(tool);
   assert.equal(tool.annotations.readOnlyHint, true);
+  assert.equal(tool.annotations.openWorldHint, true);
   assert.deepEqual(tool.inputSchema.required, ['slug']);
   const create = tools.find((t) => t.name === 'create_link');
   assert.ok(create.outputSchema.properties.qr_png_url && create.outputSchema.properties.qr_svg_url);
@@ -5293,9 +5389,9 @@ test('A12: /safety and /vi/safety explain the rules, show live counts without te
 
 test('the footer links Safety and Report, in Vietnamese on /vi', async () => {
   const home = await (await request('/')).text();
-  assert.match(home, /<footer class="sitefoot"><a href="\/docs\/mcp">Connect an agent<\/a><a href="\/privacy">Privacy<\/a><a href="\/support">Support<\/a><a href="\/safety">Safety<\/a><a href="\/report">Report a link<\/a><a href="\/vs\/bitly">Linki vs Bitly<\/a><a href="\/faq">FAQ<\/a><a href="\/vi">Tiếng Việt<\/a><\/footer>/);
+  assert.match(home, /<footer class="sitefoot"><a href="\/docs\/mcp">Connect an agent<\/a><a href="\/privacy">Privacy<\/a><a href="\/terms">Terms<\/a><a href="\/support">Support<\/a><a href="\/safety">Safety<\/a><a href="\/report">Report a link<\/a><a href="\/vs\/bitly">Linki vs Bitly<\/a><a href="\/faq">FAQ<\/a><a href="\/vi">Tiếng Việt<\/a><\/footer>/);
   const vi = await (await request('/vi')).text();
-  assert.match(vi, /<footer class="sitefoot"><a href="\/docs\/mcp">Kết nối agent<\/a><a href="\/privacy">Quyền riêng tư<\/a><a href="\/support">Hỗ trợ<\/a><a href="\/vi\/safety">An toàn<\/a><a href="\/vi\/report">Báo cáo link<\/a><a href="\/vi\/vs\/bitly">So sánh với Bitly<\/a><a href="\/">English<\/a><\/footer>/);
+  assert.match(vi, /<footer class="sitefoot"><a href="\/docs\/mcp">Kết nối agent<\/a><a href="\/privacy">Quyền riêng tư<\/a><a href="\/terms">Terms<\/a><a href="\/support">Hỗ trợ<\/a><a href="\/vi\/safety">An toàn<\/a><a href="\/vi\/report">Báo cáo link<\/a><a href="\/vi\/vs\/bitly">So sánh với Bitly<\/a><a href="\/">English<\/a><\/footer>/);
 });
 
 test('the + preview shows where a link goes and its last check, never counts a click, and hides a turned-off host', async () => {
