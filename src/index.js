@@ -188,6 +188,8 @@ const ROBOTS_TXT = [
   'Allow: /icon.png',
   'Allow: /privacy$',
   'Allow: /privacy?',
+  'Allow: /terms$',
+  'Allow: /terms?',
   'Allow: /support$',
   'Allow: /support?',
   'Allow: /docs/mcp$',
@@ -227,6 +229,8 @@ const ROBOTS_TXT = [
   'Allow: /icon-512.png',
   'Allow: /privacy$',
   'Allow: /privacy?',
+  'Allow: /terms$',
+  'Allow: /terms?',
   'Allow: /support$',
   'Allow: /support?',
   'Allow: /docs/mcp$',
@@ -307,6 +311,7 @@ Key facts:
 - [Trang chủ (Tiếng Việt)](https://linki.ing/vi): rút gọn link, câu hỏi thường gặp
 - [Connect an agent](https://linki.ing/docs/mcp): Claude, ChatGPT, Cursor setup and MCP tools
 - [Privacy](https://linki.ing/privacy): what is stored
+- [Terms](https://linki.ing/terms): how you can use Linki
 - [Safety](https://linki.ing/safety): what Linki refuses, how it checks, how to report ([Tiếng Việt](https://linki.ing/vi/safety))
 - [Support](https://linki.ing/support): help via GitHub issues
 `;
@@ -326,6 +331,7 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
   <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-07</lastmod></url>
   <url><loc>https://linki.ing/docs/mcp</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/privacy</loc><lastmod>2026-11-25</lastmod></url>
+  <url><loc>https://linki.ing/terms</loc><lastmod>2026-12-08</lastmod></url>
   <url><loc>https://linki.ing/support</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/safety</loc><lastmod>2026-12-04</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/safety"/>
@@ -381,6 +387,7 @@ const worker = {
       if (path === '/oauth/authorize') return oauthAuthorize(request, env, url);
       if (path === '/oauth/revoke' && method === 'POST') return oauthRevoke(request, env, url);
       if (path === '/privacy' && method === 'GET') return privacyPage(request, env, url);
+      if (path === '/terms' && method === 'GET') return termsPage(request, env, url);
       if (path === '/support' && method === 'GET') return supportPage(request, env, url);
       if (path === '/docs/mcp' && method === 'GET') return mcpDocsPage(request, env, url);
       if (path === '/faq' && method === 'GET') return faqPage(request, env, url);
@@ -2773,6 +2780,11 @@ const SEO = {
       'What Linki stores when you create or click a short link: no account, no email, no raw IP addresses.',
     locale: 'en_US',
   },
+  '/terms': {
+    description:
+      'Terms for Linki: free and provided as is, no account, public short links, and what not to use it for.',
+    locale: 'en_US',
+  },
   '/support': {
     description:
       'How to get help with Linki: open a GitHub issue. There is no email support and no account to recover.',
@@ -2861,12 +2873,12 @@ const LANG_PAIRS_VI = Object.fromEntries(Object.entries(LANG_PAIRS).map(([en, vi
 function siteFooter(path, lang = 'en') {
   if (lang === 'vi') {
     let links =
-      '<a href="/docs/mcp">Kết nối agent</a><a href="/privacy">Quyền riêng tư</a><a href="/support">Hỗ trợ</a><a href="/vi/safety">An toàn</a><a href="/vi/report">Báo cáo link</a><a href="/vi/vs/bitly">So sánh với Bitly</a>';
+      '<a href="/docs/mcp">Kết nối agent</a><a href="/privacy">Quyền riêng tư</a><a href="/terms">Terms</a><a href="/support">Hỗ trợ</a><a href="/vi/safety">An toàn</a><a href="/vi/report">Báo cáo link</a><a href="/vi/vs/bitly">So sánh với Bitly</a>';
     if (LANG_PAIRS_VI[path]) links += `<a href="${LANG_PAIRS_VI[path]}">English</a>`;
     return `<footer class="sitefoot">${links}</footer>`;
   }
   let links =
-    '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/support">Support</a><a href="/safety">Safety</a><a href="/report">Report a link</a><a href="/vs/bitly">Linki vs Bitly</a>';
+    '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a><a href="/safety">Safety</a><a href="/report">Report a link</a><a href="/vs/bitly">Linki vs Bitly</a>';
   if (path === '/') links += '<a href="/faq">FAQ</a>';
   if (LANG_PAIRS[path]) links += `<a href="${LANG_PAIRS[path]}">Tiếng Việt</a>`;
   return `<footer class="sitefoot">${links}</footer>`;
@@ -2996,8 +3008,9 @@ function utcLabel(offset) {
 // ---------- mcp ----------
 
 // The owner wants one plain question, not a form of UTM fields. These sentences
-// are the words the agent should say. They are repeated in the tool description
-// and in the initialize instructions so a client that drops one of them still asks.
+// are the words the agent should say. They live in the initialize instructions.
+// Tool descriptions stay neutral: what the tool does, what it returns, what
+// each parameter means. They do not tell the model how to ask.
 const TRACK_QUESTION = "Want to track clicks from this link? Where are you sharing it and what's it for?";
 const SAVE_OFFER = "Want me to save this setup as a campaign so next time it's one line?";
 const CAMPAIGN_OFFER = 'You have a saved campaign, spring-sale. Use that?';
@@ -3116,7 +3129,7 @@ const MCP_TOOLS = [
   {
     name: 'create_link',
     title: 'Create a short link',
-    description: `Create a short link for a destination URL. The short link is public: anyone who has it can open it. Before you call this, ask the user one short question, in these words: "${TRACK_QUESTION}" If they say no, call it with url and name only and ask nothing else. If they say yes, ask in plain words where it is shared, what kind of post it is, which campaign, and how to tell versions apart (for example a1h1 for angle 1 hook 1). Then pass utm_source, utm_medium, utm_campaign, utm_content, utm_term, or campaign. Never a five-field form. If a saved campaign fits, offer it in one line: "${CAMPAIGN_OFFER}" Use the real name in place of spring-sale. After a tracked link that did not come from a saved campaign, offer once: "${SAVE_OFFER}" name is optional. If that name is taken, a short ending is added and the result says so. This does not delete or change an existing link. The response includes QR image URLs (qr_png_url, qr_svg_url) and the scan URL they encode. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. Linki checks every destination before it makes the link: it refuses gambling and betting, adult, phishing, scam and malware sites, bare IP addresses, and other short-link services. To check, it looks the host up in bundled lists and may ask Cloudflare's family and security DNS resolvers about the host name. It never opens the destination page. A refused link is an error whose JSON has error "blocked_destination", a category (gambling, adult, phishing, malware, other, shortener, ip_address or lookalike), message in English and message_vi in Vietnamese: tell the user why in their language and do not retry with a different address for the same site. error "too_many_blocked" means this connector had too many refused links in 24 hours.`,
+    description: `Create a short link for a destination URL. The short link is public: anyone who has it can open it. name is optional. If that name is taken, a short ending is added and the result says so. This does not delete or change an existing link. The response includes QR image URLs (qr_png_url, qr_svg_url) and the scan URL they encode. A connector can create ${CREATE_LIMITS.mcp.hour} links an hour and ${CREATE_LIMITS.mcp.day} a day. Linki checks every destination before it makes the link: it refuses gambling and betting, adult, phishing, scam and malware sites, bare IP addresses, and other short-link services. To check, it looks the host up in bundled lists and may ask Cloudflare's family and security DNS resolvers about the host name. It never opens the destination page. A refused link is an error whose JSON has error "blocked_destination", a category (gambling, adult, phishing, malware, other, shortener, ip_address or lookalike), message in English and message_vi in Vietnamese. error "too_many_blocked" means this connector had too many refused links in 24 hours.`,
     inputSchema: {
       type: 'object',
       description: `${UTM_PRECEDENCE} Values are trimmed, lowercased and URL-encoded. The existing query and fragment stay, and a UTM key is not written twice. If utm_content is omitted while other UTM tags or a campaign are used, and the URL does not already have utm_content, it becomes the short link's slug.`,
@@ -3128,7 +3141,7 @@ const MCP_TOOLS = [
         },
         name: {
           type: 'string',
-          description: `Optional custom name: letters, numbers and hyphens, ${NAME_MIN_LENGTH} to ${NAME_MAX_LENGTH} characters. Leave it out for a random code.`,
+          description: `Optional custom name: letters, numbers and hyphens, ${NAME_MIN_LENGTH} to ${NAME_MAX_LENGTH} characters. Omitted, the short link gets a random code.`,
         },
         utm_source: utmArg('Where it is shared, for example threads or newsletter.'),
         utm_medium: utmArg('What kind of post, for example social, email or story.'),
@@ -3136,11 +3149,11 @@ const MCP_TOOLS = [
         utm_content: utmArg(
           'How to tell versions apart, for example a1h1. Omitted, while other tags or a campaign are used, it becomes the slug unless the URL already has utm_content.'
         ),
-        utm_term: utmArg('Optional extra detail, for example a keyword. Leave it out if you do not need it.'),
+        utm_term: utmArg('Optional extra detail, for example a keyword.'),
         campaign: {
           type: 'string',
           description:
-            "Name of a saved campaign. Its utm_source, utm_medium and utm_campaign are applied unless this call passes those arguments. utm_content_pattern is not written onto the link; follow it yourself when you pick the slug and utm_content.",
+            'Name of a saved campaign. Its utm_source, utm_medium and utm_campaign are applied unless this call passes those arguments. utm_content_pattern is not written onto the link.',
         },
       },
       required: ['url'],
@@ -3206,17 +3219,18 @@ const MCP_TOOLS = [
       },
       required: ['slug', 'scan_url', 'svg_url', 'png_url'],
     },
+    // openWorldHint is true because the QR image for any public short link is public, with no owner check.
     annotations: {
       title: 'Get a QR code',
       readOnlyHint: true,
       destructiveHint: false,
-      openWorldHint: false,
+      openWorldHint: true,
     },
   },
   {
     name: 'save_campaign',
     title: 'Save a campaign',
-    description: `Create or update a saved campaign for this connector, matched on name. Stores utm_source, utm_medium, utm_campaign, an optional utm_content_pattern, and optional notes. The pattern is naming guidance only, for example a{angle}h{hook}-{lang} (angle 1, hook 1, Vietnamese becomes a1h1-vn). It is stored and returned as text. This does not create links and does not delete a campaign. At most ${CAMPAIGN_CAP} per connector; updating an existing name is still allowed at the cap. After you create a tracked link, you can offer: "${SAVE_OFFER}"`,
+    description: `Create or update a saved campaign for this connector, matched on name. Stores utm_source, utm_medium, utm_campaign, an optional utm_content_pattern, and optional notes. The pattern is naming guidance only, for example a{angle}h{hook}-{lang} (angle 1, hook 1, Vietnamese becomes a1h1-vn). It is stored and returned as text. This does not create links and does not delete a campaign. At most ${CAMPAIGN_CAP} per connector; updating an existing name is still allowed at the cap.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -3230,11 +3244,11 @@ const MCP_TOOLS = [
         utm_content_pattern: {
           type: 'string',
           description:
-            'Optional naming logic for the slug and utm_content. Example: a{angle}h{hook}-{lang}. Stored and returned as text. Leave it out on update to keep the saved pattern. Pass an empty string to clear it.',
+            'Optional naming logic for the slug and utm_content. Example: a{angle}h{hook}-{lang}. Stored and returned as text. Omitted on update, the saved pattern stays. An empty string clears it.',
         },
         notes: {
           type: 'string',
-          description: `Optional note, ${NOTES_MAX} characters at most. Leave it out on update to keep the saved note. Pass an empty string to clear it.`,
+          description: `Optional note, ${NOTES_MAX} characters at most. Omitted on update, the saved note stays. An empty string clears it.`,
         },
       },
       required: ['name', 'utm_source', 'utm_medium', 'utm_campaign'],
@@ -3261,7 +3275,7 @@ const MCP_TOOLS = [
   {
     name: 'list_campaigns',
     title: 'List campaigns',
-    description: `List this connector's saved campaigns: name, utm_source, utm_medium, utm_campaign, utm_content_pattern and notes. At most ${CAMPAIGN_CAP}. Another connector's campaigns are not included. If one fits the link you are about to create, offer it in one line: "${CAMPAIGN_OFFER}"`,
+    description: `List this connector's saved campaigns: name, utm_source, utm_medium, utm_campaign, utm_content_pattern and notes. At most ${CAMPAIGN_CAP}. Another connector's campaigns are not included.`,
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -3274,7 +3288,7 @@ const MCP_TOOLS = [
     name: 'get_campaign',
     title: 'Get a campaign',
     description:
-      'Fetch one saved campaign by name for this connector. Returns utm_content_pattern when one was saved, so you can follow it for the slug and utm_content. Example pattern: a{angle}h{hook}-{lang}. Another connector\'s campaign is not returned.',
+      'Fetch one saved campaign by name for this connector. Returns the saved fields, including utm_content_pattern when one was saved. Example pattern: a{angle}h{hook}-{lang}. Another connector\'s campaign is not returned.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3503,7 +3517,9 @@ function initializeResult(params, origin) {
     serverInfo: {
       name: 'Linki',
       title: 'Linki',
-      version: '0.4.0',
+      version: '0.4.1',
+      description:
+        'Linki is a free link shortener with no sign-up: create short links and campaigns, read people-only click and unique counts for the browser that approved this connection, and fetch QR codes for public short links.',
       websiteUrl: origin,
       icons: serverIcons(origin),
     },
@@ -3524,11 +3540,12 @@ function mcpInstructions(elicitation) {
     `Before you create a link, ask the user ONE short question, in these words: "${TRACK_QUESTION}"`,
     'If the user says no, create the link with create_link and only the url and the name. Ask nothing else.',
     'If the user says yes, and they have not already said where and what, ask for the details in plain words, briefly and conversationally: where it is shared, what kind of post it is, which campaign, and how to tell versions apart (for example a1h1 for angle 1 hook 1). Never a five-field form. Do not say the utm_ field names to the user. Map the answers onto utm_source, utm_medium, utm_campaign, utm_content and utm_term yourself.',
-    `If this connector has a saved campaign that fits, offer it in one line, in this shape: "${CAMPAIGN_OFFER}" Use the real name in place of spring-sale. One line only.`,
+    `If this connector has a saved campaign that fits, offer it in one line, in this shape: "${CAMPAIGN_OFFER}" Use the real name in place of spring-sale. One line only. If they accept, pass that name as campaign.`,
     `After you create a link that has tracking, and it did not already come from a saved campaign, offer in one line: "${SAVE_OFFER}"`,
     `${UTM_PRECEDENCE} Linki trims the values, lowercases them, and URL-encodes them. The existing query and fragment stay. A UTM key is not written twice. If utm_content is omitted while other UTM tags or a campaign are used, and the URL does not already have utm_content, Linki sets it to the short link's slug.`,
     "A saved campaign's utm_content_pattern is the user's naming logic, stored and returned as text. Example: a{angle}h{hook}-{lang} means angle 1, hook 1, Vietnamese becomes a1h1-vn. Follow it when you pick the slug and utm_content. Do not create a batch of links.",
     `Campaigns belong to this connector only. save_campaign creates or updates. Nothing is deleted. At most ${CAMPAIGN_CAP} campaigns.`,
+    'When a destination is refused, create_link returns an error with message in English and message_vi in Vietnamese. Tell the user why in their language. Do not retry with a different address for the same site.',
     ask,
   ].join('\n');
 }
@@ -5202,6 +5219,20 @@ async function privacyPage(request, env, url) {
       <p>Questions and deletion requests go to <a href="${REPO_URL}/issues">GitHub issues</a>. See also <a href="/support">Support</a>.</p>
     </section>`;
   return page('Privacy', body, { url, request, env, owner: getOwner(request), review: await reviewOn(request, env) });
+}
+
+async function termsPage(request, env, url) {
+  const body = `<section class="doc">
+      <h1>Terms</h1>
+      <p>Last updated 2026-12-08.</p>
+      <p>Linki is free. It is provided as is, with no warranty and no promise of uptime.</p>
+      <p>No account is needed. Links are tied to your browser by a cookie. Short links are public: anyone who has one can open it.</p>
+      <p>Do not use Linki for phishing, malware, spam, illegal content, or to hide where a link goes.</p>
+      <p>Linki may turn off or block links or domains that break these rules. Anyone can report a link at <a href="/report">/report</a>.</p>
+      <p>Limits on creating links apply: ${CREATE_LIMITS.web.hour} an hour and ${CREATE_LIMITS.web.day} a day on the website, and ${CREATE_LIMITS.mcp.hour} an hour and ${CREATE_LIMITS.mcp.day} a day through a connected app.</p>
+      <p>What Linki stores is on the <a href="/privacy">privacy page</a>. Questions go to <a href="/support">Support</a>, which is GitHub issues.</p>
+    </section>`;
+  return page('Terms', body, { url, request, env, owner: getOwner(request), review: await reviewOn(request, env) });
 }
 
 async function supportPage(request, env, url) {
