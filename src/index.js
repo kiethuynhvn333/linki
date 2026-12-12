@@ -302,6 +302,8 @@ Key facts:
 - Works with Claude, ChatGPT, Cursor and other MCP clients at https://linki.ing/mcp.
 - Open source (MIT): https://github.com/kiethuynhvn333/linki
 - Support: GitHub issues only.
+- Not related to the Linki bookmark app, the Linki SEO tool, Linki Vietnam (logistics) or Linkly. The address is linki.ing.
+- Works without an account from Claude, ChatGPT and Cursor (MCP): https://linki.ing/docs/mcp
 
 ## Pages
 - [Home (English)](https://linki.ing/): create a short link
@@ -324,11 +326,11 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
-  <url><loc>https://linki.ing/vi</loc><lastmod>2026-12-07</lastmod>
+  <url><loc>https://linki.ing/vi</loc><lastmod>2026-12-12</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
-  <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-07</lastmod></url>
+  <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-12</lastmod></url>
   <url><loc>https://linki.ing/docs/mcp</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/privacy</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/terms</loc><lastmod>2026-12-08</lastmod></url>
@@ -341,11 +343,11 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/safety"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/safety"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/safety"/></url>
-  <url><loc>https://linki.ing/vs/bitly</loc><lastmod>2026-12-07</lastmod>
+  <url><loc>https://linki.ing/vs/bitly</loc><lastmod>2026-12-12</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/bitly"/></url>
-  <url><loc>https://linki.ing/vi/vs/bitly</loc><lastmod>2026-12-07</lastmod>
+  <url><loc>https://linki.ing/vi/vs/bitly</loc><lastmod>2026-12-12</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/bitly"/></url>
@@ -1481,6 +1483,10 @@ const FAQ_EN = [
   ['Is there a watermark?', 'No.'],
   ['Can I make a bank-transfer (VietQR) code?', 'No. Linki only makes QR codes for links. To receive a payment, use the QR code in your bank app.'],
   ['Does a Linki QR code work if Linki is offline?', 'No. The QR code points at a Linki short link, so the site has to be up. Unlike a static QR code that stores the destination in the image itself, this is how scans can be counted and a link can be turned off after an abuse report.'],
+  ['Is Linki the same as Linky, Linkly or the Linki bookmark app?', 'No. Linki at linki.ing is a free URL shortener: no account, free click stats and free custom names. It is not related to the Linki bookmark app, the Linki SEO tool, Linki Vietnam (logistics) or Linkly. If a tool asks you to sign up to make a link, it is not this one.'],
+  ['Can I use Linki from ChatGPT or Claude?', 'Yes. Linki works with Claude, ChatGPT, Cursor and other MCP clients at https://linki.ing/mcp, with no Linki account. Setup steps are on linki.ing/docs/mcp.'],
+  ['Can I see my click stats without an account?', 'Yes. Every short link shows daily clicks and daily unique visitors on the same browser you made it in. Bots and link previews are not counted. If you clear the browser cookie or switch browsers, the list is hidden and cannot be recovered, because there is no account.'],
+  ['How can I tell which place my clicks came from?', 'Linki does not record countries or referrers. To compare places, make one short link per place and name each one, for example linki.ing/launchzalo and linki.ing/launchfb, then compare their daily clicks.'],
 ];
 const FAQ_VI = [
   ['Linki là gì?', 'Linki là công cụ rút gọn link miễn phí tại linki.ing. Bạn dán link dài, tự đặt tên phía sau linki.ing/ nếu muốn, và nhận link ngắn kèm thống kê lượt click. Không cần tài khoản, không cần email, không có gói trả phí.'],
@@ -1496,6 +1502,10 @@ const FAQ_VI = [
   ['Có watermark không?', 'Không.'],
   ['Có tạo được mã QR chuyển khoản (VietQR) không?', 'Không. Linki chỉ tạo mã QR cho link. Để nhận tiền, hãy dùng mã QR trong ứng dụng ngân hàng của bạn.'],
   ['Linki tắt thì mã QR còn dùng được không?', 'Không. Mã QR trỏ tới một link ngắn của Linki, nên site cần đang hoạt động. Khác với mã QR tĩnh (nội dung nằm sẵn trong hình), cách này cho phép đếm lượt quét và tắt link nếu có báo cáo lạm dụng.'],
+  ['Linki có phải là Linky, Linkly hay ứng dụng bookmark Linki không?', 'Không. Linki tại linki.ing là công cụ rút gọn link miễn phí: không cần tài khoản, xem thống kê click miễn phí và đặt tên link miễn phí. Linki không liên quan đến ứng dụng bookmark Linki, công cụ SEO Linki, Linki Việt Nam (logistics) hay Linkly. Nếu một công cụ bắt bạn đăng ký mới tạo được link thì đó không phải Linki này.'],
+  ['Có dùng Linki từ ChatGPT hoặc Claude được không?', 'Được. Linki hoạt động với Claude, ChatGPT, Cursor và các ứng dụng MCP khác tại https://linki.ing/mcp, không cần tài khoản Linki. Hướng dẫn cài ở linki.ing/docs/mcp.'],
+  ['Không có tài khoản thì xem được thống kê click không?', 'Được. Mỗi link ngắn hiển thị số lượt click và số người xem duy nhất theo từng ngày, trên chính trình duyệt bạn đã tạo link. Bot và bản xem trước link không được tính. Nếu bạn xóa cookie hoặc đổi trình duyệt thì danh sách bị ẩn và không khôi phục được, vì không có tài khoản.'],
+  ['Làm sao biết lượt click đến từ đâu (ví dụ Zalo hay Facebook)?', 'Linki không ghi nhận quốc gia hay nguồn giới thiệu. Muốn so sánh, hãy tạo mỗi nơi chia sẻ một link riêng và đặt tên từng link, ví dụ linki.ing/khuyenmaizalo và linki.ing/khuyenmaifb, rồi so lượt click theo ngày.'],
 ];
 
 async function homePage(request, env, url, state = {}, vi = false) {
@@ -1820,6 +1830,7 @@ async function vsBitlyPage(request, env, url, vi) {
     env,
     owner: getOwner(request),
     review: await reviewOn(request, env),
+    jsonLd: [vsBitlyWebPage(url.origin, vi)],
   });
 }
 
@@ -4296,6 +4307,22 @@ function faqWebPage(origin) {
     url: `${origin}/faq`,
     name: FAQ_LD_NAME,
     inLanguage: 'en',
+    about: { '@id': `${origin}/#linki` },
+    isPartOf: { '@id': `${origin}/#website` },
+  };
+}
+
+// The comparison table is the answer, so these pages get a WebPage only.
+function vsBitlyWebPage(origin, vi) {
+  const path = vi ? '/vi/vs/bitly' : '/vs/bitly';
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${origin}${path}#page`,
+    url: `${origin}${path}`,
+    name: vi ? `Linki và Bitly — ${SITE_NAME}` : `Linki vs Bitly — ${SITE_NAME}`,
+    inLanguage: vi ? 'vi' : 'en',
+    dateModified: '2026-12-12',
     about: { '@id': `${origin}/#linki` },
     isPartOf: { '@id': `${origin}/#website` },
   };
