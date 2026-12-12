@@ -981,7 +981,7 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   assert.doesNotMatch(faqHtml, /name="robots"/);
   assert.equal(faqHtml.split('Is there a free Bitly alternative without sign-up?').length - 1, 2);
   const faqPairs = [...faqHtml.matchAll(/<h2>(.*?)<\/h2><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
-  assert.equal(faqPairs.length, 13);
+  assert.equal(faqPairs.length, 17);
   const faqLd = ldBlocks(faqHtml).find((block) => block['@type'] === 'FAQPage');
   assert.deepEqual(
     faqLd.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]),
@@ -1036,7 +1036,7 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   assert.match(details, /^<details class="faq"><summary>Câu hỏi thường gặp<\/summary>/);
   assert.equal(details.includes('open'), false);
   const viPairs = [...details.matchAll(/<h3>(.*?)<\/h3><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
-  assert.equal(viPairs.length, 13);
+  assert.equal(viPairs.length, 17);
   assert.equal(viHtml.split('Có công cụ thay thế Bitly miễn phí, không cần đăng ký không?').length - 1, 2);
   const viLd = ldBlocks(viHtml).find((block) => block['@type'] === 'FAQPage');
   assert.equal(viLd.inLanguage, 'vi');
@@ -1130,10 +1130,100 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
     [...xml.matchAll(/<loc>(.*?)<\/loc><lastmod>(.*?)<\/lastmod>/g)].map((m) => [m[1], m[2]])
   );
   assert.equal(lastmod['https://linki.ing/'], '2026-12-07');
-  assert.equal(lastmod['https://linki.ing/vi'], '2026-12-07');
-  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-07');
+  assert.equal(lastmod['https://linki.ing/vi'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-12');
   assert.equal(lastmod['https://linki.ing/terms'], '2026-12-08');
+  assert.equal(xml.includes('llms.txt'), false);
   assert.match(text, /- \[Terms\]\(https:\/\/linki\.ing\/terms\): how you can use Linki/);
+});
+
+test('the new FAQ answers, comparison JSON-LD, llms.txt lines and sitemap dates', async () => {
+  const faqAdded = [
+    ['Is Linki the same as Linky, Linkly or the Linki bookmark app?', 'No. Linki at linki.ing is a free URL shortener: no account, free click stats and free custom names. It is not related to the Linki bookmark app, the Linki SEO tool, Linki Vietnam (logistics) or Linkly. If a tool asks you to sign up to make a link, it is not this one.'],
+    ['Can I use Linki from ChatGPT or Claude?', 'Yes. Linki works with Claude, ChatGPT, Cursor and other MCP clients at https://linki.ing/mcp, with no Linki account. Setup steps are on linki.ing/docs/mcp.'],
+    ['Can I see my click stats without an account?', 'Yes. Every short link shows daily clicks and daily unique visitors on the same browser you made it in. Bots and link previews are not counted. If you clear the browser cookie or switch browsers, the list is hidden and cannot be recovered, because there is no account.'],
+    ['How can I tell which place my clicks came from?', 'Linki does not record countries or referrers. To compare places, make one short link per place and name each one, for example linki.ing/launchzalo and linki.ing/launchfb, then compare their daily clicks.'],
+  ];
+  const viAdded = [
+    ['Linki có phải là Linky, Linkly hay ứng dụng bookmark Linki không?', 'Không. Linki tại linki.ing là công cụ rút gọn link miễn phí: không cần tài khoản, xem thống kê click miễn phí và đặt tên link miễn phí. Linki không liên quan đến ứng dụng bookmark Linki, công cụ SEO Linki, Linki Việt Nam (logistics) hay Linkly. Nếu một công cụ bắt bạn đăng ký mới tạo được link thì đó không phải Linki này.'],
+    ['Có dùng Linki từ ChatGPT hoặc Claude được không?', 'Được. Linki hoạt động với Claude, ChatGPT, Cursor và các ứng dụng MCP khác tại https://linki.ing/mcp, không cần tài khoản Linki. Hướng dẫn cài ở linki.ing/docs/mcp.'],
+    ['Không có tài khoản thì xem được thống kê click không?', 'Được. Mỗi link ngắn hiển thị số lượt click và số người xem duy nhất theo từng ngày, trên chính trình duyệt bạn đã tạo link. Bot và bản xem trước link không được tính. Nếu bạn xóa cookie hoặc đổi trình duyệt thì danh sách bị ẩn và không khôi phục được, vì không có tài khoản.'],
+    ['Làm sao biết lượt click đến từ đâu (ví dụ Zalo hay Facebook)?', 'Linki không ghi nhận quốc gia hay nguồn giới thiệu. Muốn so sánh, hãy tạo mỗi nơi chia sẻ một link riêng và đặt tên từng link, ví dụ linki.ing/khuyenmaizalo và linki.ing/khuyenmaifb, rồi so lượt click theo ngày.'],
+  ];
+
+  const faqHtml = await (await request('/faq')).text();
+  const faqPairs = [...faqHtml.matchAll(/<h2>(.*?)<\/h2><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
+  const faqLd = ldBlocks(faqHtml).find((block) => block['@type'] === 'FAQPage');
+  assert.equal(faqPairs.length, 17);
+  assert.equal(faqLd.mainEntity.length, 17);
+  assert.equal(faqLd.inLanguage, 'en');
+  assert.equal(faqLd['@context'], 'https://schema.org');
+  assert.equal(faqPairs[12][0], 'Does a Linki QR code work if Linki is offline?');
+  assert.deepEqual(faqPairs.slice(13), faqAdded);
+  assert.deepEqual(
+    faqLd.mainEntity.map((q) => [q['@type'], q.name, q.acceptedAnswer['@type'], q.acceptedAnswer.text]),
+    faqPairs.map(([name, text]) => ['Question', name, 'Answer', text])
+  );
+
+  const viHtml = await (await request('/vi')).text();
+  const details = viHtml.slice(viHtml.indexOf('<details'), viHtml.indexOf('</details>'));
+  const viPairs = [...details.matchAll(/<h3>(.*?)<\/h3><p>(.*?)<\/p>/gs)].map((m) => [m[1], m[2]]);
+  const viLd = ldBlocks(viHtml).find((block) => block['@type'] === 'FAQPage');
+  assert.equal(viPairs.length, 17);
+  assert.equal(viLd.mainEntity.length, 17);
+  assert.equal(viLd.inLanguage, 'vi');
+  assert.equal(viPairs[12][0], 'Linki tắt thì mã QR còn dùng được không?');
+  assert.deepEqual(viPairs.slice(13), viAdded);
+  assert.deepEqual(
+    viLd.mainEntity.map((q) => [q.name, q.acceptedAnswer.text]),
+    viPairs
+  );
+  const viHero = visibleBody(viHtml).slice(0, visibleBody(viHtml).indexOf('<details'));
+  assert.equal(viHero.includes(viAdded[0][0]), false);
+  assert.match(viHero, /<h1>Rút gọn link miễn phí, không cần đăng ký<\/h1>/);
+  const home = visibleBody(await (await request('/')).text());
+  assert.equal(home.includes(faqAdded[0][0]), false);
+  assert.match(home, /<h1>a very good alternative to <span class="hl">bitly<\/span><\/h1>/);
+
+  for (const [path, name, lang] of [
+    ['/vs/bitly', 'Linki vs Bitly — Linki (linki.ing)', 'en'],
+    ['/vi/vs/bitly', 'Linki và Bitly — Linki (linki.ing)', 'vi'],
+  ]) {
+    const html = await (await request(path)).text();
+    assert.equal(html.includes('FAQPage'), false, path);
+    const blocks = ldBlocks(html);
+    assert.deepEqual(blocks.map((block) => block['@type']), ['WebPage'], path);
+    const webPage = blocks[0];
+    assert.equal(webPage['@context'], 'https://schema.org', path);
+    assert.equal(webPage['@id'], `https://linki.test${path}#page`, path);
+    assert.equal(webPage.url, `https://linki.test${path}`, path);
+    assert.equal(webPage.name, name, path);
+    assert.equal(webPage.inLanguage, lang, path);
+    assert.equal(webPage.dateModified, '2026-12-12', path);
+    assert.equal(webPage.about['@id'], 'https://linki.test/#linki', path);
+    assert.equal(webPage.isPartOf['@id'], 'https://linki.test/#website', path);
+  }
+  assert.match(await (await request('/vs/bitly')).text(), /checked 30 November 2026/);
+  assert.match(await (await request('/vi/vs/bitly')).text(), /kiểm tra ngày 30\/11\/2026/);
+
+  const llms = await (await request('/llms.txt')).text();
+  const facts = llms.slice(llms.indexOf('Key facts:\n'), llms.indexOf('\n## Pages'));
+  assert.match(facts, /^- Not related to the Linki bookmark app, the Linki SEO tool, Linki Vietnam \(logistics\) or Linkly\. The address is linki\.ing\.$/m);
+  assert.match(facts, /^- Works without an account from Claude, ChatGPT and Cursor \(MCP\): https:\/\/linki\.ing\/docs\/mcp$/m);
+  assert.match(llms, /- \[Trang chủ \(Tiếng Việt\)\]\(https:\/\/linki\.ing\/vi\): rút gọn link, câu hỏi thường gặp/);
+
+  const xml = await (await request('/sitemap.xml')).text();
+  const lastmod = Object.fromEntries(
+    [...xml.matchAll(/<loc>(.*?)<\/loc><lastmod>(.*?)<\/lastmod>/g)].map((m) => [m[1], m[2]])
+  );
+  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/vi'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/'], '2026-12-07');
+  assert.equal(xml.includes('/llms.txt'), false);
 });
 
 test('the IndexNow key file is the key, and both crawler groups may read it', async () => {
