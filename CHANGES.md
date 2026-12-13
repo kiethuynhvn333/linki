@@ -1,3 +1,14 @@
+# Longer custom names (13 Dec 2026)
+
+A custom link name can be up to 120 characters. The minimum stays 3: lowercase letters, numbers and hyphens, never starting or ending with a hyphen. `github-kstack-growth-visualization-gemini-vn` (44 characters) fits, and so does a 120-character name.
+
+- The home form, the rename box, the live preview, the result card, Your links, the link page, preview (`+`), redirect, delete, QR images and the MCP `create_link` tool all use the new limit. Campaign names (`save_campaign`) stay at 40 characters.
+- Text longer than 120 is shortened after it is turned into a name. More than 300 characters of raw text is refused.
+- A 120-character name still gets a QR code, including on the long staging hostname. The encoder goes up to version 12.
+- Long names wrap on the result card, in Your links and on the link page.
+
+No database change. `links.code` is already `TEXT`.
+
 # Safety: reports, admin, Safety page, preview, badges (4 Dec 2026)
 
 People can now see, report and appeal what the safety gate does, and an admin can act on it without touching the database.
@@ -32,7 +43,7 @@ Database: `migrations/0009_safety.sql` (new columns on `links`, three new tables
 # Empty recent links, full short link, /vi leftovers (4 Dec 2026)
 
 - Deleting the last link on the home page removes the whole Recent links block: the heading, See all, the list, the "Deleted" line and the MCP row. While other rows are still there, "Deleted" stays. Your links, after the last row goes, shows the same empty state a reload shows ("No links yet", "Create your first link").
-- The result card keeps the whole short link. `linki.ing/` is not cut off; a long name wraps onto the next line. A name up to 40 characters stays readable at a wide window and on a phone.
+- The result card keeps the whole short link. `linki.ing/` is not cut off; a long name wraps onto the next line. A long name stays readable at a wide window and on a phone.
 - On `/vi`, form errors and the result card's rename box are Vietnamese (the question, Save, and the rename errors). `/` is unchanged.
 - The home-polish screenshots are not in the repo.
 
@@ -186,7 +197,7 @@ Release on staging only: `npx wrangler d1 migrations apply linki-staging --env s
 
 From Kiet's review comments #1, #2 and #3 on staging.
 
-- **Custom names (free).** The label box on the home form is replaced by a name box that starts with `linki.ing/`. What you type becomes the short link: `linki.ing/your-name`. Names are letters, numbers and hyphens, 3 to 40 characters. Spaces, capitals and accents are converted, and short links ignore capitals. The preview card shows the name as you type.
+- **Custom names (free).** The label box on the home form is replaced by a name box that starts with `linki.ing/`. What you type becomes the short link: `linki.ing/your-name`. Names are letters, numbers and hyphens, 3 to 120 characters. Spaces, capitals and accents are converted, and short links ignore capitals. The preview card shows the name as you type.
 - **A taken name is not an error.** A link address can only lead to one place, so two people cannot both own `linki.ing/hello`. The second person gets the name plus a short ending (`hello-k7`), and the result card says so and points to the name box. Linki's own paths (`links`, `mcp`, and others in `RESERVED`) are handled the same way.
 - **Rename.** The name in the result card can be edited in place: click it, type, Save (`POST /links/:code/rename`). A link's page has the same box above Delete. A taken name gives a message and the owner picks another; no ending is added. The old address keeps working and forwards to the new one (see Retired names above). Click rows move to the new name in one transaction, so a link with more than 1,000 clicks keeps its name (`RENAME_MAX_CLICKS`): a rename rewrites every click row, and the free plan allows 100,000 row writes a day. A visitor who clicked before the rename counts as a new unique visitor for the rest of that day.
 - **Labels.** New links have no label. Links that already have one keep it.

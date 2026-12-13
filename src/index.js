@@ -37,10 +37,12 @@ const RESERVED = new Set([
 ]);
 const MAX_URL_LENGTH = 2048;
 const NAME_MIN_LENGTH = 3;
-const NAME_MAX_LENGTH = 40;
+const NAME_MAX_LENGTH = 120;
+// What was typed, before slugify. Spaces, capitals and accents are longer than the slug.
+const NAME_RAW_MAX = 300;
 // A link's code is a random 6-character code or a custom name: letters, numbers
-// and hyphens, 3 to 40 characters, never starting or ending with a hyphen.
-const CODE = '[a-z0-9][a-z0-9-]{1,38}[a-z0-9]';
+// and hyphens, 3 to 120 characters, never starting or ending with a hyphen.
+const CODE = '[a-z0-9][a-z0-9-]{1,118}[a-z0-9]';
 const CODE_RE = new RegExp(`^${CODE}$`);
 const SHORT_RE = new RegExp(`^/(${CODE})$`);
 const PREVIEW_RE = new RegExp(`^/(${CODE})(?:\\+|%2b)$`);
@@ -1069,7 +1071,7 @@ function slugify(raw) {
 
 function checkName(raw) {
   if (!raw) return { name: '' };
-  if (raw.length > 200) return { error: 'That name is too long.' };
+  if (raw.length > NAME_RAW_MAX) return { error: 'That name is too long.' };
   const name = slugify(raw);
   if (name.length < NAME_MIN_LENGTH) {
     return { error: `A custom name needs at least ${NAME_MIN_LENGTH} letters or numbers.` };
@@ -1603,7 +1605,7 @@ async function homePage(request, env, url, state = {}, vi = false) {
           <div class="namef">
             <span class="pre" aria-hidden="true"><bdi>${esc(url.host)}/</bdi></span>
             <input id="name" name="name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"
-              placeholder="${namePlaceholder}" maxlength="60" value="${esc(state.name || '')}"${invalid('name')}>
+              placeholder="${namePlaceholder}" maxlength="${NAME_RAW_MAX}" value="${esc(state.name || '')}"${invalid('name')}>
           </div>
           <button class="primary" type="submit">${submitLabel}</button>
         </form>
@@ -1898,7 +1900,7 @@ function renameForm(link, url, back, vi = false) {
   return `<form class="rn${size}" method="post" action="/links/${link.code}/rename" data-rename${confirm}${renameError}>
           <input type="hidden" name="back" value="${back}">${vi ? '\n          <input type="hidden" name="lang" value="vi">' : ''}
           <span class="pre" aria-hidden="true"><bdi>${esc(url.host)}/</bdi></span>
-          <textarea name="name" rows="1" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="60"
+          <textarea name="name" rows="1" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="${NAME_RAW_MAX}"
             data-was="${link.code}" aria-label="${esc(nameLabel)}">${esc(link.code)}</textarea>
           <button type="button" class="pen" tabindex="-1" aria-label="${penLabel}"><svg viewBox="0 0 20 20" aria-hidden="true">${EDIT_ICON}</svg></button>
           <button type="submit" class="sv">${save}</button>
@@ -2033,7 +2035,7 @@ async function detailPage(request, env, url, code) {
         } · Created&nbsp;${formatDate(link.created_at + offset)}</p>${heldNote}
       </div>
       <div class="up">
-        <input class="short" type="text" readonly value="${esc(shortUrl.replace(/^https?:\/\//, ''))}" aria-label="Short link">
+        <p class="short">${esc(shortUrl.replace(/^https?:\/\//, ''))}</p>
         <button type="button" class="primary" data-copy="${esc(shortUrl)}">Copy</button>
       </div>
     </div>
@@ -3152,7 +3154,8 @@ const MCP_TOOLS = [
         },
         name: {
           type: 'string',
-          description: `Optional custom name: letters, numbers and hyphens, ${NAME_MIN_LENGTH} to ${NAME_MAX_LENGTH} characters. Omitted, the short link gets a random code.`,
+          maxLength: NAME_RAW_MAX,
+          description: `Optional custom name: letters, numbers and hyphens, ${NAME_MIN_LENGTH} to ${NAME_MAX_LENGTH} characters. Longer text is shortened to ${NAME_MAX_LENGTH}. Omitted, the short link gets a random code.`,
         },
         utm_source: utmArg('Where it is shared, for example threads or newsletter.'),
         utm_medium: utmArg('What kind of post, for example social, email or story.'),
@@ -6584,7 +6587,7 @@ document.addEventListener('click', function (e) {
   if (!name || !ex) return;
   var show = function () {
     var slug = name.value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').replace(/[\\u0111\\u0110]/g, 'd')
-      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, ${NAME_MAX_LENGTH}).replace(/-+$/, '');
     ex.textContent = ex.getAttribute('data-pre') + (slug || 'hello');
   };
   name.addEventListener('input', show);
@@ -7580,7 +7583,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .qract a:focus-visible{outline-offset:-3px}
 .qrcap{font-size:12px;line-height:1.4;opacity:.85;text-wrap:pretty}
 .pv{min-width:0}
-.pv .ex{align-self:flex-start;max-width:100%;min-width:0;margin-top:14px;padding:12px 16px;border-radius:999px;background:#fff;color:#1E2330;font:700 22px/1.2 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv .ex{align-self:flex-start;max-width:100%;min-width:0;margin-top:14px;padding:12px 16px;border-radius:999px;background:#fff;color:#1E2330;font:700 22px/1.2 var(--mono);overflow-wrap:anywhere}
 .pv .foot{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin-top:auto;align-self:flex-start;max-width:100%;min-width:0}
 .pv .bars{display:flex;align-items:flex-end;gap:5px;width:116px;max-width:100%;height:72px}
 .pv .bars span{flex:1;min-width:0;border-radius:999px;background:#fff}
@@ -7617,7 +7620,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 .rowtext{min-width:0}
 .title{display:block;font-weight:600;font-size:15px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rowmain:hover .title{text-decoration:underline}
-.chip{display:inline-block;max-width:100%;margin-top:5px;padding:4px 10px;border-radius:999px;background:var(--paper);font:400 12.5px/1.4 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
+.chip{display:inline-block;max-width:100%;margin-top:5px;padding:4px 10px;border-radius:999px;background:var(--paper);font:400 12.5px/1.4 var(--mono);overflow-wrap:anywhere;vertical-align:top}
 .links li:hover .chip{background:var(--surface)}
 .t{display:grid;place-items:center;width:44px;height:44px;border-radius:13px;font:800 18px/1 var(--display)}
 .t1{background:var(--accent);color:var(--on-accent)}
@@ -7643,10 +7646,12 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
 /* detail */
 .back a{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:600;text-decoration:none}
 .dtop{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-top:4px}
-.dtop>div:first-child{min-width:0}
+.dtop>div:first-child{min-width:0;flex:1 1 0}
 .meta{margin-top:10px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
 .up{display:flex;align-items:center;gap:6px;flex:0 1 360px;min-width:0;padding:5px 5px 5px 18px;border-radius:999px;background:var(--paper)}
 .up input.short{height:42px;padding:0;background:none;font:700 15px var(--mono);text-overflow:ellipsis}
+.dtop .up{flex:0 1 auto;width:max-content;max-width:min(100%,440px);min-width:0}
+.dtop .up p.short{flex:1 1 auto;min-width:0;margin:0;padding:8px 0;font:700 15px/1.35 var(--mono);overflow-wrap:anywhere}
 .up .primary{flex:none;height:42px}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:28px}
 .stat{position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;min-height:150px;padding:22px;border-radius:22px}
@@ -7815,6 +7820,7 @@ button.copied{background:var(--accent);color:var(--on-accent);border-color:var(-
   .dtop{flex-direction:column;align-items:stretch;gap:16px}
   .up{flex:none}
   .up input.short{height:44px;font-size:13px}
+  .dtop .up p.short{font-size:13px}
   .up .primary{height:44px;padding:0 18px}
   .stat{min-height:96px;padding:14px}
   .stat .label{font-size:12px}

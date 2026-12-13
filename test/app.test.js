@@ -1523,10 +1523,123 @@ test('a name someone already has gets a short ending, and nobody is turned away'
   assert.match(reserved.code, /^links-[a-z2-9]{2}$/);
   assert.equal((await request('/links')).status, 200);
 
-  // A 40-character name still fits its ending.
+  // A 40-character name is stored whole. A second one keeps that name and adds an ending.
   const long = 'a'.repeat(40);
   assert.equal((await createLink({ name: long })).code, long);
-  assert.match((await createLink({ name: long })).code, /^a{37}-[a-z2-9]{2}$/);
+  assert.match((await createLink({ name: long })).code, /^a{40}-[a-z2-9]{2}$/);
+});
+
+test('custom names of 44 and 120 characters work, and longer text is shortened', async () => {
+  const mid = 'github-kstack-growth-visualization-gemini-vn';
+  assert.equal(mid.length, 44);
+  const dest = 'https://example.com/long-slug';
+  const made = await createLink({ url: dest, name: mid });
+  assert.equal(made.code, mid);
+
+  const homeRes = await request('/', { cookie: made.cookie });
+  const token = setCookies(homeRes).mcp.value;
+  const home = await homeRes.text();
+  assert.match(home, /id="name" name="name"[\s\S]*?maxlength="300"/);
+  assert.match(home, /slice\(0, 120\)/);
+
+  const card = await (await request(`/?new=${mid}`, { cookie: made.cookie })).text();
+  assert.match(card, new RegExp(`<textarea name="name"[^>]*maxlength="300"[^>]*>${mid}</textarea>`));
+  assert.match(card, /class="rn xlong"/);
+  assert.match(card, /\.chip\{[^}]*overflow-wrap:anywhere/);
+  assert.match(card, /\.pv \.ex\{[^}]*overflow-wrap:anywhere/);
+  assert.match(card, /\.dtop \.up p\.short\{[^}]*overflow-wrap:anywhere/);
+
+  assert.equal((await request(`/${mid}`)).headers.get('Location'), dest);
+  const preview = await request(`/${mid}+`);
+  assert.equal(preview.status, 200);
+  assert.match(await preview.text(), new RegExp(`${mid} goes to`));
+
+  const svg = await request(`/qr/${mid}.svg`);
+  assert.equal(svg.status, 200);
+  assert.match(svg.headers.get('Content-Type'), /^image\/svg\+xml/);
+  assert.equal(await svg.text(), renderQrSvg(`${ORIGIN}/q/${mid}`));
+  const png = await request(`/qr/${mid}.png`);
+  assert.equal(png.status, 200);
+  const pngBytes = new Uint8Array(await png.arrayBuffer());
+  assert.deepEqual([...pngBytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal((await request(`/q/${mid}`, { headers: { 'User-Agent': 'curl/8.4.0' } })).headers.get('Location'), dest);
+
+  const list = await (await request('/links', { cookie: made.cookie })).text();
+  assert.match(list, new RegExp(`<span class="chip"><span class="host">linki\\.test</span>/${mid}</span>`));
+  const detail = await (await request(`/links/${mid}`, { cookie: made.cookie })).text();
+  assert.match(detail, new RegExp(`<h1>${mid}</h1>`));
+  assert.match(detail, new RegExp(`<p class="short">linki\\.test/${mid}</p>`));
+
+  const full = 'c'.repeat(120);
+  const fullMade = await createLink({ url: dest, name: full, cookie: made.cookie });
+  assert.equal(fullMade.code, full);
+  assert.equal((await request(`/${full}`)).headers.get('Location'), dest);
+  assert.equal((await request(`/${full}+`)).status, 200);
+  assert.equal((await request(`/qr/${full}.svg`)).status, 200);
+  assert.equal(await (await request(`/qr/${full}.svg`)).text(), renderQrSvg(`${ORIGIN}/q/${full}`));
+  const fullPng = new Uint8Array(await (await request(`/qr/${full}.png`)).arrayBuffer());
+  assert.deepEqual([...fullPng.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  const fullDetail = await (await request(`/links/${full}`, { cookie: made.cookie })).text();
+  assert.match(fullDetail, new RegExp(`<h1>${full}</h1>`));
+  assert.match(fullDetail, new RegExp(`<p class="short">linki\\.test/${full}</p>`));
+  assert.match(fullDetail, /class="rn xlong"/);
+
+  const json = { Accept: 'application/json' };
+  const renamed = await post(`/links/${mid}/rename`, { name: 'd'.repeat(120), back: 'detail' }, { cookie: made.cookie, headers: json });
+  assert.equal(renamed.status, 200);
+  assert.equal((await renamed.json()).code, 'd'.repeat(120));
+  assert.equal((await request(`/${mid}`)).headers.get('Location'), dest);
+  assert.equal((await request(`/${'d'.repeat(120)}`)).headers.get('Location'), dest);
+
+  const shortened = await post(`/links/${full}/rename`, { name: 'e'.repeat(150) }, { cookie: made.cookie, headers: json });
+  assert.equal(shortened.status, 200);
+  assert.equal((await shortened.json()).code, 'e'.repeat(120));
+
+  const tooLong = await post('/create', { url: dest, name: 'g'.repeat(301) }, { cookie: made.cookie });
+  assert.equal(tooLong.status, 400);
+  assert.match(await tooLong.text(), /That name is too long/);
+  const phrase = `${'Hello, world! '.repeat(20)}end`;
+  assert.ok(phrase.length > 120 && phrase.length <= 300);
+  const fromPhrase = await createLink({ url: dest, name: phrase, cookie: made.cookie });
+  assert.match(fromPhrase.code, /^[a-z0-9][a-z0-9-]{1,118}[a-z0-9]$/);
+  assert.ok(fromPhrase.code.length <= 120);
+  assert.ok(fromPhrase.code.length >= 3);
+
+  const edged = 'a-b'.repeat(40);
+  assert.equal(edged.length, 120);
+  assert.equal((await createLink({ url: dest, name: edged })).code, edged);
+  const cut = `${'k'.repeat(119)}-c`;
+  assert.equal(cut.length, 121);
+  assert.equal((await createLink({ url: dest, name: cut })).code, 'k'.repeat(119));
+  assert.equal((await createLink({ url: dest, name: 'm'.repeat(121) })).code, 'm'.repeat(120));
+
+  const deleted = await post(`/links/${'d'.repeat(120)}/delete`, {}, { cookie: made.cookie, headers: json });
+  assert.equal(deleted.status, 200);
+  assert.equal((await request(`/${'d'.repeat(120)}`)).status, 404);
+  assert.equal((await request(`/qr/${'d'.repeat(120)}.svg`)).status, 404);
+
+  const tools = (await rpc(token, 'tools/list')).json.result.tools;
+  const createTool = tools.find((tool) => tool.name === 'create_link');
+  assert.match(createTool.inputSchema.properties.name.description, /3 to 120 characters/);
+  assert.match(createTool.inputSchema.properties.name.description, /shortened to 120/);
+  assert.equal(createTool.inputSchema.properties.name.maxLength, 300);
+  const campaign = tools.find((tool) => tool.name === 'save_campaign');
+  assert.match(campaign.inputSchema.properties.name.description, /40 characters at most/);
+
+  const agentMade = toolJson(await toolCall(token, 'create_link', { url: dest, name: 'h'.repeat(120) }));
+  assert.equal(agentMade.slug, 'h'.repeat(120));
+  assert.equal(agentMade.short_url, `${ORIGIN}/${'h'.repeat(120)}`);
+  assert.equal(agentMade.qr_svg_url, `${ORIGIN}/qr/${'h'.repeat(120)}.svg`);
+  assert.equal((await request(agentMade.qr_svg_url.slice(ORIGIN.length))).status, 200);
+  assert.equal((await request(`/${agentMade.slug}`)).headers.get('Location'), dest);
+
+  const agentShort = toolJson(await toolCall(token, 'create_link', { url: dest, name: 'i'.repeat(150) }));
+  assert.equal(agentShort.slug, 'i'.repeat(120));
+  const agentToo = await toolCall(token, 'create_link', { url: dest, name: 'j'.repeat(301) });
+  assert.equal(agentToo.isError, true);
+  assert.match(agentToo.content[0].text, /That name is too long/);
+  const agentMid = toolJson(await toolCall(token, 'create_link', { url: dest, name: 'GitHub KStack Growth' }));
+  assert.equal(agentMid.slug, 'github-kstack-growth');
 });
 
 test('a name with no usable letters is refused, and the form keeps what was typed', async () => {

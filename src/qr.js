@@ -1,18 +1,19 @@
-// QR codes for short links. Byte mode, versions 1 to 10, error correction
-// level Q (about 25%). Written for Linki, no libraries. The structure follows
+// QR codes for short links. Byte mode, versions 1 to 12, error correction
+// level Q (about 25%). Version 12 holds a 120-character name on the long
+// staging hostname. Written for Linki, no libraries. The structure follows
 // ISO/IEC 18004 and Project Nayuki's MIT-licensed generator.
 // The matrix has no quiet zone. The renderers add 4 white modules on every side.
 
 const MIN_VERSION = 1;
-const MAX_VERSION = 10;
+const MAX_VERSION = 12;
 const QUIET = 4;
 const DARK = '#111111';
 const LIGHT = '#FFFFFF';
 
 // Index 0 is unused so the arrays read by version number.
 // Error-correction codewords per block and number of blocks, level Q only.
-const ECC_PER_BLOCK_Q = [0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24];
-const BLOCKS_Q = [0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8];
+const ECC_PER_BLOCK_Q = [0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26];
+const BLOCKS_Q = [0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10];
 const FORMAT_BITS_Q = 3; // the two error-level bits in the format information
 
 // ---------- public API ----------
