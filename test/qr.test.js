@@ -15,12 +15,14 @@ const FIXTURES = JSON.parse(readFileSync(new URL('./fixtures/qr-vectors.json', i
 const ALIGN = {
   1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34],
   7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50],
+  11: [6, 30, 54], 12: [6, 32, 58],
 };
 // Level Q blocks, ISO/IEC 18004 Table 9: [count, total codewords, data codewords].
 const BLOCKS_Q = {
   1: [[1, 26, 13]], 2: [[1, 44, 22]], 3: [[2, 35, 17]], 4: [[2, 50, 24]],
   5: [[2, 33, 15], [2, 34, 16]], 6: [[4, 43, 19]], 7: [[2, 32, 14], [4, 33, 15]],
   8: [[4, 40, 18], [2, 41, 19]], 9: [[4, 36, 16], [4, 37, 17]], 10: [[6, 43, 19], [2, 44, 20]],
+  11: [[4, 50, 22], [4, 51, 23]], 12: [[4, 46, 20], [6, 47, 21]],
 };
 // Mask conditions in ISO form: i is the row, j the column.
 const ISO_MASKS = [
@@ -57,7 +59,7 @@ function formatCodeword(data) {
 function decodeMatrix(m) {
   const size = m.length;
   const version = (size - 17) / 4;
-  assert.ok(Number.isInteger(version) && version >= 1 && version <= 10, `bad size ${size}`);
+  assert.ok(Number.isInteger(version) && version >= 1 && version <= 12, `bad size ${size}`);
   const bit = (x, y) => (m[y][x] ? 1 : 0);
 
   // Format information, both copies, most significant bit first.
@@ -200,12 +202,13 @@ const VECTORS = [
   'https://linki.ing/q/khuyen-mai-tet',
   'https://linki.ing/q/abc',
   `https://linki.ing/q/${'a'.repeat(40)}`,
+  `https://linki.ing/q/${'a'.repeat(120)}`,
   'https://linki.test/q/abc123',
   `https://example.com/${'x'.repeat(80)}`, // 100 bytes
 ];
 
 test('every vector decodes back to its text, with clean Reed–Solomon blocks', () => {
-  assert.equal(VECTORS[5].length, 100);
+  assert.equal(VECTORS[6].length, 100);
   for (const text of VECTORS) {
     const qr = encodeQr(text);
     assert.equal(qr.size, 21 + 4 * (qr.version - 1));
@@ -215,13 +218,16 @@ test('every vector decodes back to its text, with clean Reed–Solomon blocks', 
     assert.equal(decoded.mask, qr.mask);
     assert.equal(decoded.version, qr.version);
   }
-  assert.ok(encodeQr(VECTORS[5]).version > 4, 'the 100-byte URL needs a higher version');
+  assert.ok(encodeQr(VECTORS[6]).version > 4, 'the 100-byte URL needs a higher version');
 });
 
 test('sizes match the expected versions at level Q', () => {
   assert.equal(encodeQr('https://linki.ing/q/abc123').size, 29);
   assert.equal(encodeQr('https://linki.ing/q/khuyen-mai-tet').size, 33);
   assert.equal(encodeQr(`https://linki.ing/q/${'a'.repeat(40)}`).size, 37);
+  const long = encodeQr(`https://linki.ing/q/${'a'.repeat(120)}`);
+  assert.ok(long.version <= 12, `a 120-character name fits, got version ${long.version}`);
+  assert.equal(decodeMatrix(long.modules).text, `https://linki.ing/q/${'a'.repeat(120)}`);
 });
 
 test('matrices match the python-qrcode fixtures exactly, and segno on version and size', () => {
@@ -242,7 +248,17 @@ test('matrices match the python-qrcode fixtures exactly, and segno on version an
 
 test('every name Linki can store fits, on a long origin too', () => {
   const origins = ['https://linki.ing', 'https://linki.test', 'https://linki-staging.some-account.workers.dev'];
-  const codes = ['abc', 'abc123', 'khuyen-mai-tet', 'a'.repeat(40), `a${'-'.repeat(38)}z`, '9'.repeat(40)];
+  const codes = [
+    'abc',
+    'abc123',
+    'khuyen-mai-tet',
+    'github-kstack-growth-visualization-gemini-vn',
+    'a'.repeat(40),
+    'a'.repeat(120),
+    `a${'-'.repeat(38)}z`,
+    `a${'-'.repeat(118)}z`,
+    '9'.repeat(120),
+  ];
   for (const origin of origins) {
     for (const code of codes) {
       const text = `${origin}/q/${code}`;
@@ -251,8 +267,8 @@ test('every name Linki can store fits, on a long origin too', () => {
   }
 });
 
-test('a payload that does not fit version 10 at Q throws a clear error', () => {
-  assert.throws(() => encodeQr(`https://example.com/${'x'.repeat(200)}`), /does not fit version 10/);
+test('a payload that does not fit version 12 at Q throws a clear error', () => {
+  assert.throws(() => encodeQr(`https://example.com/${'x'.repeat(200)}`), /does not fit version 12/);
   assert.throws(() => encodeQr('x', { ecc: 'L' }), /level Q/);
 });
 
