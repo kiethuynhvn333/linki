@@ -125,7 +125,7 @@ async function createLink({ url = 'https://example.com/page', name = '', cookie,
   const res = await post('/create', { url, name }, { cookie, cf, headers: { 'CF-Connecting-IP': ip, ...headers } });
   assert.equal(res.status, 303);
   const location = res.headers.get('Location');
-  const code = location.match(/^\/\?new=([a-z0-9-]+)(&asked=[a-z0-9-]+)?$/)[1];
+  const code = location.match(/^\/\?new=([a-z0-9_-]+)(&asked=[a-z0-9_-]+)?$/)[1];
   const owner = setCookies(res).owner;
   return { code, location, cookie: cookie || `owner=${owner.value}`, res };
 }
@@ -1650,6 +1650,134 @@ test('a name with no usable letters is refused, and the form keeps what was type
     assert.match(html, /A custom name needs at least 3 letters or numbers/, name);
     assert.ok(html.includes('value="https://example.com/x"'), name);
   }
+});
+
+test('custom names can use underscores, and stray ones are stripped', async () => {
+  const home = await (await request('/')).text();
+  assert.match(home, /\[\^a-z0-9_\]\+/);
+  assert.match(home, /\[\-_\]\+/);
+  const expr = home.match(/var slug = ([\s\S]*?);/)[1];
+  const liveSlug = new Function('name', `return (${expr})`);
+  const codeRe = /^[a-z0-9][a-z0-9_-]{1,118}[a-z0-9]$/;
+  // Same steps as slugify, then checkName: a CODE_RE slug is stored, anything shorter is an error.
+  const cases = [
+    ['a_b', 'a_b'],
+    ['github_kstack_v1', 'github_kstack_v1'],
+    ['my_link-2026', 'my_link-2026'],
+    ['My_Repo_Name', 'my_repo_name'],
+    ['Khuyến_mãi', 'khuyen_mai'],
+    ['___hello_link___', 'hello_link'],
+    ['a--b__c', 'a-b__c'],
+    ['hello___world', 'hello___world'],
+    ['_w_x_', 'w_x'],
+    ['_-_ab_cd_-_', 'ab_cd'],
+    ['___', ''],
+    ['_ab', 'ab'],
+    ['ab_', 'ab'],
+    ['__a__', 'a'],
+    ['_-_a_-_', 'a'],
+    [' _ab_ ', 'ab'],
+    [`${'z'.repeat(119)}_c`, 'z'.repeat(119)],
+    [`${'_'.repeat(5)}${'n'.repeat(130)}`, 'n'.repeat(120)],
+  ];
+  let surface;
+  for (const [raw, slug] of cases) {
+    assert.equal(liveSlug({ value: raw }), slug, raw);
+    // Kept free so the rename below can take my_repo_name.
+    if (raw === 'My_Repo_Name') continue;
+    if (!codeRe.test(slug)) {
+      const res = await post('/create', { url: 'https://example.com/underscore', name: raw });
+      assert.equal(res.status, 400, raw);
+      const html = await res.text();
+      assert.match(html, /A custom name needs at least 3 letters or numbers/, raw);
+      assert.ok(html.includes(`value="${raw.trim()}"`), raw);
+      continue;
+    }
+    const made = await createLink({ url: 'https://example.com/underscore', name: raw });
+    assert.equal(made.code, slug, raw);
+    if (slug === 'my_link-2026') surface = made;
+  }
+
+  const { code, cookie } = surface;
+  assert.equal((await request('/My_Link-2026')).headers.get('Location'), 'https://example.com/underscore');
+  const plus = await request(`/${code}+`);
+  assert.equal(plus.status, 200);
+  assert.match(await plus.text(), new RegExp(`${code} goes to <strong>example.com</strong>`));
+  assert.equal((await request(`/${code}%2B`)).status, 200);
+  const detail = await (await request(`/links/${code}`, { cookie })).text();
+  assert.match(detail, new RegExp(`<h1>${code}</h1>`));
+  assert.match(detail, new RegExp(`action="/links/${code}/rename"`));
+  assert.match(detail, new RegExp(`href="/qr/${code}\\.png`));
+  const list = await (await request('/links', { cookie })).text();
+  assert.match(list, new RegExp(`<span class="chip"><span class="host">linki\\.test</span>/${code}</span>`));
+  assert.equal(await (await request(`/qr/${code}.svg`)).text(), renderQrSvg(`${ORIGIN}/q/${code}`));
+  assert.deepEqual(new Uint8Array(await (await request(`/qr/${code}.png`)).arrayBuffer()), await renderQrPng(`${ORIGIN}/q/${code}`));
+  assert.equal((await request(`/Q/${code.toUpperCase()}`, { headers: { 'User-Agent': 'curl/8.4.0' } })).headers.get('Location'), 'https://example.com/underscore');
+  assert.equal((await request(`/QR/${code}.SVG`)).status, 200);
+
+  const json = { Accept: 'application/json' };
+  const renamed = await post(`/links/${code}/rename`, { name: 'My_Repo_Name', back: 'detail' }, { cookie, headers: json });
+  assert.equal(renamed.status, 200);
+  assert.deepEqual(await renamed.json(), { ok: true, code: 'my_repo_name', location: '/links/my_repo_name' });
+  assert.equal((await request(`/${code}`)).headers.get('Location'), 'https://example.com/underscore');
+  assert.equal((await request('/my_repo_name')).headers.get('Location'), 'https://example.com/underscore');
+  const renamedDetail = await (await request('/links/my_repo_name', { cookie })).text();
+  assert.match(renamedDetail, /<h1>my_repo_name<\/h1>/);
+  assert.match(renamedDetail, /action="\/links\/my_repo_name\/rename"/);
+
+  const deleted = await post('/links/my_repo_name/delete', {}, { cookie, headers: json });
+  assert.equal(deleted.status, 200);
+  assert.equal((await request('/my_repo_name')).status, 404);
+  assert.equal((await request(`/${code}`)).status, 404);
+  assert.equal((await request('/qr/my_repo_name.png')).status, 404);
+  assert.equal((await request('/qr/my_repo_name.svg')).status, 404);
+  assert.equal((await request('/q/my_repo_name')).status, 404);
+
+  // withEnding keeps underscores, and strips a trailing underscore left by the cut.
+  const taken = await createLink({ url: 'https://example.com/taken', name: 'github_kstack_v1' });
+  assert.match(taken.code, /^github_kstack_v1-[a-z2-9]{2}$/);
+  assert.match(taken.location, /asked=github_kstack_v1$/);
+  const edged = `a${'_'.repeat(118)}b`;
+  assert.equal(edged.length, 120);
+  assert.equal((await createLink({ url: 'https://example.com/edged', name: edged })).code, edged);
+  assert.equal((await request(`/${edged}`)).headers.get('Location'), 'https://example.com/edged');
+  assert.equal((await request(`/${edged}+`)).status, 200);
+  assert.equal(await (await request(`/qr/${edged}.svg`)).text(), renderQrSvg(`${ORIGIN}/q/${edged}`));
+  assert.equal((await request(`/qr/${edged}.png`)).status, 200);
+  const ended = await createLink({ url: 'https://example.com/edged-2', name: edged });
+  assert.match(ended.code, /^a-[a-z2-9]{2}$/);
+
+  const { token } = await connector();
+  const tools = (await rpc(token, 'tools/list')).json.result.tools;
+  assert.match(
+    tools.find((tool) => tool.name === 'create_link').inputSchema.properties.name.description,
+    /letters, numbers, hyphens, and underscores, 3 to 120 characters/
+  );
+  const campaign = tools.find((tool) => tool.name === 'save_campaign');
+  assert.match(campaign.inputSchema.properties.name.description, /letters, numbers and hyphens/);
+  assert.equal(campaign.inputSchema.properties.name.description.includes('underscore'), false);
+  const agentMade = toolJson(await toolCall(token, 'create_link', { url: 'https://example.com/mcp-us', name: 'My_Link_2026' }));
+  assert.equal(agentMade.slug, 'my_link_2026');
+  assert.equal(agentMade.short_url, `${ORIGIN}/my_link_2026`);
+  assert.equal(agentMade.qr_png_url, `${ORIGIN}/qr/my_link_2026.png`);
+  assert.equal(agentMade.qr_svg_url, `${ORIGIN}/qr/my_link_2026.svg`);
+  assert.equal(agentMade.scan_url, `${ORIGIN}/q/my_link_2026`);
+  assert.equal((await request('/my_link_2026')).headers.get('Location'), 'https://example.com/mcp-us');
+  const agentBad = await toolCall(token, 'create_link', { url: 'https://example.com/mcp-bad', name: '___' });
+  assert.equal(agentBad.isError, true);
+  assert.match(agentBad.content[0].text, /at least 3 letters or numbers/);
+  const campaignBad = await toolCall(token, 'save_campaign', {
+    name: 'spring_sale',
+    utm_source: 'a',
+    utm_medium: 'b',
+    utm_campaign: 'c',
+  });
+  assert.equal(campaignBad.isError, true);
+  assert.match(campaignBad.content[0].text, /letters, numbers and hyphens/);
+
+  assert.match(await (await request('/faq')).text(), /letters, numbers, hyphens, and underscores/);
+  assert.match(await (await request('/llms.txt')).text(), /letters, numbers, hyphens, and underscores/);
+  assert.match(await (await request('/vi')).text(), /dấu gạch dưới/);
 });
 
 test('the MCP link is offered under Recent links, and the hero stays clean', async () => {

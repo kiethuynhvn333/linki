@@ -40,9 +40,10 @@ const NAME_MIN_LENGTH = 3;
 const NAME_MAX_LENGTH = 120;
 // What was typed, before slugify. Spaces, capitals and accents are longer than the slug.
 const NAME_RAW_MAX = 300;
-// A link's code is a random 6-character code or a custom name: letters, numbers
-// and hyphens, 3 to 120 characters, never starting or ending with a hyphen.
-const CODE = '[a-z0-9][a-z0-9-]{1,118}[a-z0-9]';
+// A link's code is a random 6-character code or a custom name: letters, numbers,
+// hyphens and underscores, 3 to 120 characters, never starting or ending with
+// a hyphen or an underscore.
+const CODE = '[a-z0-9][a-z0-9_-]{1,118}[a-z0-9]';
 const CODE_RE = new RegExp(`^${CODE}$`);
 const SHORT_RE = new RegExp(`^/(${CODE})$`);
 const PREVIEW_RE = new RegExp(`^/(${CODE})(?:\\+|%2b)$`);
@@ -296,7 +297,7 @@ Tiếng Việt: Linki (linki.ing) – rút gọn link miễn phí, không cần 
 Key facts:
 - No account or email. Links are tied to this browser by a cookie that lasts one year and renews on every visit; clearing it or switching browsers hides the list.
 - Short links never expire.
-- Custom short link names are free and can be renamed later; the old name forwards to the new one.
+- Custom short link names are free (letters, numbers, hyphens, and underscores) and can be renamed later; the old name forwards to the new one.
 - Click stats are free: daily clicks and daily unique visitors per link. Bots and link previews are not counted. Countries and referrers are not stored.
 - Every short link has a QR code (SVG and PNG) that never expires, with no watermark and no sign-up. Scans of /q/<code> are counted separately from ordinary clicks.
 - Safe links: Linki refuses gambling, adult, phishing and malware destinations, re-checks links at least weekly, and turns off links that turn bad. Anyone can report a link at /report. Add + to a short link (linki.ing/abc123+) to see where it goes before clicking.
@@ -1056,31 +1057,31 @@ function isUnlimitedOwner(env, ownerId) {
 }
 
 // Turns what was typed into a link name: "Khuyến mãi Tết!" becomes "khuyen-mai-tet".
-// The page script has the same steps for the live preview (see JS).
+// Underscores stay ("My_Repo_Name" becomes "my_repo_name"). The page script has the same steps.
 function slugify(raw) {
   return raw
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .replace(/[đĐ]/g, 'd')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/[^a-z0-9_]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
     .slice(0, NAME_MAX_LENGTH)
-    .replace(/-+$/, '');
+    .replace(/^[-_]+|[-_]+$/g, '');
 }
 
 function checkName(raw) {
   if (!raw) return { name: '' };
   if (raw.length > NAME_RAW_MAX) return { error: 'That name is too long.' };
   const name = slugify(raw);
-  if (name.length < NAME_MIN_LENGTH) {
+  if (!CODE_RE.test(name)) {
     return { error: `A custom name needs at least ${NAME_MIN_LENGTH} letters or numbers.` };
   }
   return { name };
 }
 
 function withEnding(name, length) {
-  return `${name.slice(0, NAME_MAX_LENGTH - length - 1).replace(/-+$/, '')}-${randomCode(length)}`;
+  return `${name.slice(0, NAME_MAX_LENGTH - length - 1).replace(/^[-_]+|[-_]+$/g, '')}-${randomCode(length)}`;
 }
 
 // Changes a link's name. Nothing is added to a taken name here: the owner is
@@ -1475,7 +1476,7 @@ const FAQ_EN = [
   ['What is Linki?', 'Linki is a free URL shortener at linki.ing. You paste a long link, optionally pick the name after linki.ing/, and get a short link with click stats. No account, no email and no paid plan.'],
   ['Is there a free Bitly alternative without sign-up?', 'Yes. Linki makes short links without an account or email. Bitly needs an account before you can make a link. Linki also shows click stats and lets you choose custom names for free.'],
   ['How can I track link clicks for free?', 'Create the short link on Linki and share it. Linki shows daily clicks and daily unique visitors for each link, for free. Bots and link previews, such as Zalo or Facebook previews, are not counted.'],
-  ['Can I choose a custom short link name for free?', 'Yes. Type the name you want after linki.ing/ when you create the link, for example linki.ing/launch. You can change the name later, and the old name forwards to the new one.'],
+  ['Can I choose a custom short link name for free?', 'Yes. Type the name you want after linki.ing/ when you create the link, for example linki.ing/launch. Names use letters, numbers, hyphens, and underscores. You can change the name later, and the old name forwards to the new one.'],
   ["Does Bitly's free plan show click stats?", "No. Bitly's Free plan has no click history; click data starts on the Core plan at $10 a month, billed yearly. On Linki, click stats are free."],
   ['Is there an ad page before the link opens?', 'No. A Linki short link uses a plain 302 redirect straight to the destination, with no ad page or countdown.'],
   ['How does Linki know which links are mine without an account?', 'When you create your first link, Linki sets a cookie in your browser. It lasts a year and renews every time you visit. If you clear it or switch browsers, the list is hidden and cannot be recovered, because there is no account.'],
@@ -1494,7 +1495,7 @@ const FAQ_VI = [
   ['Linki là gì?', 'Linki là công cụ rút gọn link miễn phí tại linki.ing. Bạn dán link dài, tự đặt tên phía sau linki.ing/ nếu muốn, và nhận link ngắn kèm thống kê lượt click. Không cần tài khoản, không cần email, không có gói trả phí.'],
   ['Có công cụ thay thế Bitly miễn phí, không cần đăng ký không?', 'Có. Linki tạo link ngắn mà không cần tài khoản hay email. Bitly bắt buộc phải có tài khoản mới tạo được link. Linki còn cho xem thống kê click và đặt tên link tùy chỉnh miễn phí.'],
   ['Làm sao xem lượt click của link miễn phí?', 'Tạo link ngắn trên Linki rồi chia sẻ. Linki hiển thị số lượt click và số người xem duy nhất theo từng ngày cho mỗi link, hoàn toàn miễn phí. Bot và bản xem trước link (ví dụ của Zalo, Facebook) không được tính.'],
-  ['Có thể tự đặt tên link rút gọn miễn phí không?', 'Có. Khi tạo link, gõ tên bạn muốn phía sau linki.ing/, ví dụ linki.ing/khuyenmai. Bạn có thể đổi tên sau, và tên cũ sẽ tự chuyển sang tên mới.'],
+  ['Có thể tự đặt tên link rút gọn miễn phí không?', 'Có. Khi tạo link, gõ tên bạn muốn phía sau linki.ing/, ví dụ linki.ing/khuyenmai. Tên dùng chữ, số, dấu gạch ngang và dấu gạch dưới. Bạn có thể đổi tên sau, và tên cũ sẽ tự chuyển sang tên mới.'],
   ['Gói miễn phí của Bitly có xem được lượt click không?', 'Không. Gói Free của Bitly không có lịch sử click; dữ liệu click bắt đầu từ gói Core, 10 USD/tháng, thanh toán theo năm. Trên Linki, xem thống kê click là miễn phí.'],
   ['Có trang quảng cáo trước khi mở link không?', 'Không. Link ngắn của Linki dùng chuyển hướng 302 thẳng đến trang đích, không có trang quảng cáo hay đếm ngược.'],
   ['Không có tài khoản thì Linki biết link nào là của tôi bằng cách nào?', 'Khi bạn tạo link đầu tiên, Linki lưu một cookie trong trình duyệt. Cookie có hạn một năm và tự gia hạn mỗi lần bạn truy cập. Nếu xóa cookie hoặc đổi trình duyệt, danh sách sẽ bị ẩn và không khôi phục được, vì không có tài khoản.'],
@@ -3155,7 +3156,7 @@ const MCP_TOOLS = [
         name: {
           type: 'string',
           maxLength: NAME_RAW_MAX,
-          description: `Optional custom name: letters, numbers and hyphens, ${NAME_MIN_LENGTH} to ${NAME_MAX_LENGTH} characters. Longer text is shortened to ${NAME_MAX_LENGTH}. Omitted, the short link gets a random code.`,
+          description: `Optional custom name: letters, numbers, hyphens, and underscores, ${NAME_MIN_LENGTH} to ${NAME_MAX_LENGTH} characters. Longer text is shortened to ${NAME_MAX_LENGTH}. Omitted, the short link gets a random code.`,
         },
         utm_source: utmArg('Where it is shared, for example threads or newsletter.'),
         utm_medium: utmArg('What kind of post, for example social, email or story.'),
@@ -6587,7 +6588,7 @@ document.addEventListener('click', function (e) {
   if (!name || !ex) return;
   var show = function () {
     var slug = name.value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').replace(/[\\u0111\\u0110]/g, 'd')
-      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, ${NAME_MAX_LENGTH}).replace(/-+$/, '');
+      .toLowerCase().replace(/[^a-z0-9_]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, ${NAME_MAX_LENGTH}).replace(/^[-_]+|[-_]+$/g, '');
     ex.textContent = ex.getAttribute('data-pre') + (slug || 'hello');
   };
   name.addEventListener('input', show);

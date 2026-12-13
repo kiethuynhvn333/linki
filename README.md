@@ -10,7 +10,7 @@ Google Analytics loads on Linki's own pages from `GA_ID` at the top of `src/inde
 
 ## What it does
 - Paste a long URL to get a short link.
-- Custom names are free: type a name after `linki.ing/` and the link becomes `linki.ing/your-name`. Names use letters, numbers and hyphens, 3 to 120 characters. Spaces, capitals and accents are converted (`Khuyến mãi Tết` becomes `khuyen-mai-tet`), and short links ignore capitals.
+- Custom names are free: type a name after `linki.ing/` and the link becomes `linki.ing/your-name`. Names use letters, numbers, hyphens, and underscores, 3 to 120 characters. Spaces, capitals and accents are converted (`Khuyến mãi Tết` becomes `khuyen-mai-tet`), and short links ignore capitals.
 - A link address can only lead to one place, so a name goes to whoever takes it first. If the name is taken, the link is still created, with a short ending (`spring-sale-k7`), and the page says so.
 - A name can be changed later. Right after creating a link, click the name in the result box, type a new one and save; a link's own page has the same box. If the new name is taken, the page says so and you pick another one (nothing is added automatically). The old address keeps working and forwards to the new one, and the click history moves to the new name. A link with more than 1,000 clicks keeps its name (`RENAME_MAX_CLICKS`).
 - A name is never given out again. After a rename, the old address forwards to the current one. After a delete, that name and its older names show the not-found page, and nobody can claim them. The owner of a link can rename it back to one of that link's own old names.

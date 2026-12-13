@@ -1,6 +1,16 @@
+# Underscores in custom link names (13 Dec 2026)
+
+A custom link name can include underscores as well as letters, numbers and hyphens. The length is unchanged: 3 to 120 characters, still starting and ending with a letter or number.
+
+- `github_kstack_v1`, `my_link-2026` and `a_b` are kept. `My_Repo_Name` becomes `my_repo_name`. Spaces, punctuation and accents still become hyphens (`Khuyến mãi Tết` is still `khuyen-mai-tet`). Repeated underscores stay.
+- Leading and trailing hyphens and underscores are removed. `___`, `_ab` and `ab_` are refused, with the same message as a name that is too short.
+- The home form and its live preview, rename, the short link, the `+` preview, the link page, delete, QR scans and QR images, and the MCP `create_link` tool all use this rule. Campaign short names (`save_campaign`) stay letters, numbers and hyphens.
+
+No database change. `links.code` is already `TEXT`.
+
 # Longer custom names (13 Dec 2026)
 
-A custom link name can be up to 120 characters. The minimum stays 3: lowercase letters, numbers and hyphens, never starting or ending with a hyphen. `github-kstack-growth-visualization-gemini-vn` (44 characters) fits, and so does a 120-character name.
+A custom link name can be up to 120 characters. The minimum stays 3: lowercase letters, numbers, hyphens, and underscores, never starting or ending with a hyphen or an underscore. `github-kstack-growth-visualization-gemini-vn` (44 characters) fits, and so does a 120-character name.
 
 - The home form, the rename box, the live preview, the result card, Your links, the link page, preview (`+`), redirect, delete, QR images and the MCP `create_link` tool all use the new limit. Campaign names (`save_campaign`) stay at 40 characters.
 - Text longer than 120 is shortened after it is turned into a name. More than 300 characters of raw text is refused.
@@ -197,7 +207,7 @@ Release on staging only: `npx wrangler d1 migrations apply linki-staging --env s
 
 From Kiet's review comments #1, #2 and #3 on staging.
 
-- **Custom names (free).** The label box on the home form is replaced by a name box that starts with `linki.ing/`. What you type becomes the short link: `linki.ing/your-name`. Names are letters, numbers and hyphens, 3 to 120 characters. Spaces, capitals and accents are converted, and short links ignore capitals. The preview card shows the name as you type.
+- **Custom names (free).** The label box on the home form is replaced by a name box that starts with `linki.ing/`. What you type becomes the short link: `linki.ing/your-name`. Names are letters, numbers, hyphens, and underscores, 3 to 120 characters. Spaces, capitals and accents are converted, and short links ignore capitals. The preview card shows the name as you type.
 - **A taken name is not an error.** A link address can only lead to one place, so two people cannot both own `linki.ing/hello`. The second person gets the name plus a short ending (`hello-k7`), and the result card says so and points to the name box. Linki's own paths (`links`, `mcp`, and others in `RESERVED`) are handled the same way.
 - **Rename.** The name in the result card can be edited in place: click it, type, Save (`POST /links/:code/rename`). A link's page has the same box above Delete. A taken name gives a message and the owner picks another; no ending is added. The old address keeps working and forwards to the new one (see Retired names above). Click rows move to the new name in one transaction, so a link with more than 1,000 clicks keeps its name (`RENAME_MAX_CLICKS`): a rename rewrites every click row, and the free plan allows 100,000 row writes a day. A visitor who clicked before the rename counts as a new unique visitor for the rest of that day.
 - **Labels.** New links have no label. Links that already have one keep it.
