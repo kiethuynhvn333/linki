@@ -307,6 +307,8 @@ Key facts:
 - Support: GitHub issues only.
 - Not related to the Linki bookmark app, the Linki SEO tool, Linki Vietnam (logistics) or Linkly. The address is linki.ing.
 - Works without an account from Claude, ChatGPT and Cursor (MCP): https://linki.ing/docs/mcp
+- Official website: https://linki.ing
+- Safety: every link is checked before it is made and at least once a week; bad links are turned off. https://linki.ing/safety
 
 ## Pages
 - [Home (English)](https://linki.ing/): create a short link
@@ -329,11 +331,11 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
-  <url><loc>https://linki.ing/vi</loc><lastmod>2026-12-12</lastmod>
+  <url><loc>https://linki.ing/vi</loc><lastmod>2026-12-14</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
-  <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-12</lastmod></url>
+  <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://linki.ing/docs/mcp</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/privacy</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/terms</loc><lastmod>2026-12-08</lastmod></url>
@@ -1490,6 +1492,8 @@ const FAQ_EN = [
   ['Can I use Linki from ChatGPT or Claude?', 'Yes. Linki works with Claude, ChatGPT, Cursor and other MCP clients at https://linki.ing/mcp, with no Linki account. Setup steps are on linki.ing/docs/mcp.'],
   ['Can I see my click stats without an account?', 'Yes. Every short link shows daily clicks and daily unique visitors on the same browser you made it in. Bots and link previews are not counted. If you clear the browser cookie or switch browsers, the list is hidden and cannot be recovered, because there is no account.'],
   ['How can I tell which place my clicks came from?', 'Linki does not record countries or referrers. To compare places, make one short link per place and name each one, for example linki.ing/launchzalo and linki.ing/launchfb, then compare their daily clicks.'],
+  ["What is Linki's official website?", "Linki's official website is https://linki.ing. Linki is a free link shortener: no account, free click stats and free custom names. It is not related to the Linki bookmark app, the Linki SEO tool, Linki Vietnam (logistics) or Linkly."],
+  ['Is Linki safe? Are linki.ing links safe to click?', 'Linki checks every link before it is made, and checks it again at least once a week. A link that turns bad is turned off for everyone who opens it. Linki will not shorten gambling, adult, phishing, scam or malware sites, other short-link services, or bare IP addresses. How the checks work, and how to report a bad link, is on https://linki.ing/safety.'],
 ];
 const FAQ_VI = [
   ['Linki là gì?', 'Linki là công cụ rút gọn link miễn phí tại linki.ing. Bạn dán link dài, tự đặt tên phía sau linki.ing/ nếu muốn, và nhận link ngắn kèm thống kê lượt click. Không cần tài khoản, không cần email, không có gói trả phí.'],
@@ -1509,6 +1513,8 @@ const FAQ_VI = [
   ['Có dùng Linki từ ChatGPT hoặc Claude được không?', 'Được. Linki hoạt động với Claude, ChatGPT, Cursor và các ứng dụng MCP khác tại https://linki.ing/mcp, không cần tài khoản Linki. Hướng dẫn cài ở linki.ing/docs/mcp.'],
   ['Không có tài khoản thì xem được thống kê click không?', 'Được. Mỗi link ngắn hiển thị số lượt click và số người xem duy nhất theo từng ngày, trên chính trình duyệt bạn đã tạo link. Bot và bản xem trước link không được tính. Nếu bạn xóa cookie hoặc đổi trình duyệt thì danh sách bị ẩn và không khôi phục được, vì không có tài khoản.'],
   ['Làm sao biết lượt click đến từ đâu (ví dụ Zalo hay Facebook)?', 'Linki không ghi nhận quốc gia hay nguồn giới thiệu. Muốn so sánh, hãy tạo mỗi nơi chia sẻ một link riêng và đặt tên từng link, ví dụ linki.ing/khuyenmaizalo và linki.ing/khuyenmaifb, rồi so lượt click theo ngày.'],
+  ['Trang chính thức của Linki là gì?', 'Trang chính thức của Linki là https://linki.ing. Linki là công cụ rút gọn link miễn phí: không cần tài khoản, xem thống kê click miễn phí và đặt tên link miễn phí. Linki không liên quan đến ứng dụng bookmark Linki, công cụ SEO Linki, Linki Việt Nam (logistics) hay Linkly.'],
+  ['Linki có an toàn không? Link linki.ing có an toàn để bấm không?', 'Linki kiểm tra mỗi link trước khi tạo, và kiểm tra lại ít nhất mỗi tuần một lần. Link nào trở nên xấu sẽ bị tắt với mọi người mở nó. Linki không rút gọn trang cờ bạc, trang người lớn, trang lừa đảo hoặc mã độc, dịch vụ rút gọn link khác, hoặc địa chỉ IP trần. Cách kiểm tra và cách báo cáo link xấu nằm ở https://linki.ing/vi/safety.'],
 ];
 
 async function homePage(request, env, url, state = {}, vi = false) {
@@ -1669,13 +1675,19 @@ function qrActions(code, downloadLabel) {
 }
 
 // Q2 and Q5 (indexes 1 and 4) point at the comparison. The answer text stays
-// the same string the FAQPage JSON-LD uses.
+// the same string the FAQPage JSON-LD uses. Q19's safety URL is a link in the
+// HTML and plain text in the JSON-LD.
 function faqRows(items, heading, vi) {
   const more = vi
     ? '<p><a href="/vi/vs/bitly">So sánh với Bitly</a></p>'
     : '<p><a href="/vs/bitly">Linki vs Bitly</a></p>';
+  const safetyUrl = vi ? 'https://linki.ing/vi/safety' : 'https://linki.ing/safety';
+  const safetyHref = vi ? '/vi/safety' : '/safety';
   return items
-    .map(([q, a], i) => `<${heading}>${markup(q)}</${heading}><p>${markup(a)}</p>${i === 1 || i === 4 ? more : ''}`)
+    .map(([q, a], i) => {
+      const answer = markup(a).replaceAll(safetyUrl, `<a href="${safetyHref}">${safetyUrl}</a>`);
+      return `<${heading}>${markup(q)}</${heading}><p>${answer}</p>${i === 1 || i === 4 ? more : ''}`;
+    })
     .join('');
 }
 
