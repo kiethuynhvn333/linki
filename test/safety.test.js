@@ -240,6 +240,40 @@ test('L0 looks inside query values for http(s) URLs, once, encoded or not', () =
   assert.deepEqual(inspectDestination(new URL('http://10.0.0.1/'), { strict: false }).hosts, []);
 });
 
+test('L0 checks a domain inside an app link and skips an action that is not a domain', () => {
+  const hosts = (raw) => (inspectDestination(new URL(raw)).hosts || []).map((h) => `${h.host}${h.embedded ? '*' : ''}`);
+  const chotot = 'chotot-app://www.chotot.com/uu-dai/nhiem-vu?utm_source=abc';
+  assert.deepEqual(hosts(chotot), ['chotot.com']);
+  assert.deepEqual(hosts('myapp://example.com/open'), ['example.com']);
+  assert.deepEqual(hosts('myapp://open/123'), []);
+  assert.deepEqual(hosts('myapp://2130706433/item'), [], 'a dotless number is an app action, not an IP');
+  assert.deepEqual(hosts('myapp:///path'), []);
+  assert.doesNotThrow(() => inspectDestination(new URL('myapp://')));
+  assert.doesNotThrow(() => inspectDestination(new URL('javascript:alert(1)')));
+
+  assert.equal(inspectDestination(new URL('myapp://127.0.0.1/x')).refuse, 'ip_address');
+  assert.equal(inspectDestination(new URL('myapp://[::1]/x')).refuse, 'ip_address');
+  assert.equal(inspectDestination(new URL('myapp://0x7f.1/x')).refuse, 'ip_address');
+  assert.equal(inspectDestination(new URL('myapp://10.0.0.1.:8080/x')).refuse, 'ip_address');
+  assert.equal(inspectDestination(new URL('myapp://bit.ly/abc')).refuse, 'shortener');
+  assert.equal(inspectDestination(new URL('myapp://www.tinyurl.com/abc')).refuse, 'shortener');
+  assert.equal(inspectDestination(new URL('myapp://bit%2ely/abc')).refuse, 'shortener');
+  assert.equal(inspectDestination(new URL('myapp://bit%252ely/abc')).refuse, 'shortener');
+  assert.equal(inspectDestination(new URL(`myapp://${domainToASCII('pаypal.com')}/x`)).refuse, 'lookalike');
+  const cyr = `p${'а'}ypal.com`;
+  assert.equal(inspectDestination(new URL(`myapp://${cyr}/x`)).refuse, 'lookalike');
+
+  assert.equal(inspectDestination(new URL('myapp://open/123?url=https://bit.ly/x')).refuse, 'shortener');
+  assert.equal(inspectDestination(new URL('myapp://open/123?url=http://10.0.0.1/')).refuse, 'ip_address');
+  assert.deepEqual(hosts('myapp://open/123?next=https://example.com/a'), ['example.com*']);
+  assert.deepEqual(hosts('chotot-app://www.chotot.com/r?u=https://example.com/a'), ['chotot.com', 'example.com*']);
+
+  assert.deepEqual(inspectDestination(new URL('myapp://open/123'), { strict: false }).hosts, []);
+  assert.deepEqual(inspectDestination(new URL('myapp://127.0.0.1/'), { strict: false }).hosts, []);
+  assert.deepEqual(inspectDestination(new URL('myapp://bit.ly/x'), { strict: false }).hosts.map((h) => h.host), ['bit.ly']);
+  assert.deepEqual(inspectDestination(new URL(chotot), { strict: false }).hosts.map((h) => h.host), ['chotot.com']);
+});
+
 test('the safety terms, lists and migration never delete anything', () => {
   for (const file of ['src/safety.js', 'src/safety-terms.js', 'src/bloom.js', 'migrations/0009_safety.sql', 'scripts/build-safety-lists.mjs', 'scripts/safety-check.mjs']) {
     const text = readFileSync(`${ROOT}${file}`, 'utf8');

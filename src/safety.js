@@ -3,6 +3,9 @@
 // L0 (inspectDestination): cheap, no I/O. Refuses IP-literal hosts, other
 // short-link services and look-alike letters, and pulls out http(s) URLs
 // hidden in query values (open-redirect shapes, depth 1).
+// An app deep link with a domain host (chotot-app://www.chotot.com/...) is
+// checked like an http link. An action with no dot (myapp://open/123) is not
+// a domain: it is left out, and only embedded http(s) URLs are checked.
 // L1 (classifyHosts): per host, most certain first, network last:
 //   1 test sentinels (*.safetytest.example)  2 admin rows (D1 safety_domains)
 //   3 curated allow list  4 bundled lists (Bloom)  5 heuristics  6 Cloudflare DoH.
@@ -52,8 +55,50 @@ export function bareDestHost(hostname) {
 
 export function isIpLiteral(hostname) {
   // The URL parser already turns decimal, octal and hex forms
-  // (http://2130706433/, http://0x7f.1/) into dotted IPv4.
+  // (http://2130706433/, http://0x7f.1/) into dotted IPv4 for http(s).
+  // safetyHost does the same for a dotted host on a custom scheme.
+  // A dotless name (myapp://123, myapp://2130706433) stays an app action.
   return /^\d{1,3}(?:\.\d{1,3}){3}\.?$/.test(hostname) || hostname.startsWith('[');
+}
+
+// Percent-decoding a custom-scheme host, at most twice. The http parser
+// decodes this itself; a custom scheme leaves %2e in the hostname.
+// Stop if decoding would add a delimiter or a control character.
+function percentDecodeHost(hostname) {
+  let host = String(hostname || '');
+  for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(host); i++) {
+    let decoded;
+    try {
+      decoded = decodeURIComponent(host);
+    } catch {
+      break;
+    }
+    if (decoded === host) break;
+    if (/[\u0000-\u001f\u007f\u0080-\u009f@\\/?#\s]/.test(decoded)) break;
+    host = decoded;
+  }
+  return host;
+}
+
+// The host the safety checks should see. Dotted names go through the http
+// parser so Unicode, %2e and 0x7f.1 land in the same form as an http link.
+// A name with no dot is returned as-is: it is an app action, and the http
+// parser would turn a long number into an IP address.
+export function safetyHost(hostname) {
+  const decoded = percentDecodeHost(hostname);
+  if (!decoded.includes('.')) return decoded;
+  try {
+    const via = new URL(`http://${decoded}`);
+    if (via.username || via.password || via.pathname !== '/' || via.search || via.hash) return decoded;
+    return via.hostname || decoded;
+  } catch {
+    return decoded;
+  }
+}
+
+// bareDestHost of safetyHost: the value stored in dest_host.
+export function destinationHost(hostname) {
+  return bareDestHost(safetyHost(hostname));
 }
 
 // The host and each parent, most specific first, stopping before a public
@@ -158,15 +203,16 @@ export function isLookalike(unicodeHost) {
 // ---------- L0: inspect the URL ----------
 
 function hostInfo(hostname) {
-  const ascii = bareDestHost(hostname);
+  const ascii = destinationHost(hostname);
   return { host: ascii, unicode: toUnicode(ascii) };
 }
 
 function refusalFor(hostname) {
-  if (isIpLiteral(hostname)) return 'ip_address';
-  const host = bareDestHost(hostname);
-  if (SHORTENERS.has(host)) return 'shortener';
-  if (isLookalike(toUnicode(host))) return 'lookalike';
+  const host = safetyHost(hostname);
+  if (isIpLiteral(host)) return 'ip_address';
+  const bare = bareDestHost(host);
+  if (SHORTENERS.has(bare)) return 'shortener';
+  if (isLookalike(toUnicode(bare))) return 'lookalike';
   return null;
 }
 
@@ -208,6 +254,9 @@ export function inspectDestination(parsed, { strict = true } = {}) {
     const refuse = refusalFor(hostname);
     if (refuse && strict) return { refuse, embedded };
     if (refuse === 'ip_address') return null;
+    // myapp://open has no domain. Do not send "open" to the word lists or DNS.
+    // An embedded http(s) URL is still added by the caller.
+    if (!embedded && !destinationHost(hostname).includes('.')) return null;
     const info = hostInfo(hostname);
     if (info.host && !hosts.some((h) => h.host === info.host)) hosts.push({ ...info, embedded });
     return null;
@@ -416,6 +465,19 @@ export function classifyOffline(info, { admin = new Map(), filters = null } = {}
 //   embedded, detail, weak, checked }. checked is false when a DNS question
 // went unanswered (fail open): the daily job asks again.
 export async function classifyHosts(hosts, options = {}) {
+  if (!hosts || !hosts.length) {
+    return {
+      verdict: 'clear',
+      category: null,
+      source: null,
+      detail: null,
+      host: null,
+      embedded: false,
+      weak: [],
+      checked: true,
+      weakReview: false,
+    };
+  }
   const admin = await adminRows(options.db, hosts);
   const results = hosts.map((info) => ({ info, result: classifyOffline(info, { admin, filters: options.filters }) }));
   const pick = (verdict) => results.find((r) => r.result.verdict === verdict);
