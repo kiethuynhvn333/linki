@@ -34,6 +34,10 @@ for (const arg of args) {
     console.log(`${arg}: refused (${inspected.refuse}${inspected.embedded ? ', in a query value' : ''})`);
     continue;
   }
+  if (!inspected.hosts.length) {
+    console.log(`${arg}: no domain to check`);
+    continue;
+  }
   const lines = inspected.hosts.map((info) => {
     const r = classifyOffline(info, { filters });
     const where = info.embedded ? ' (in a query value)' : '';

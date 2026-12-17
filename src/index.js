@@ -10,7 +10,7 @@ import { renderQrSvg, renderQrPng } from './qr.js';
 // Bloom filters of the bundled domain lists (scripts/build-safety-lists.mjs).
 import safetyListData from './safety-lists.bin';
 import { openFilters } from './bloom.js';
-import { bareDestHost, classifyHosts, classifyOffline, inspectDestination, needsDns, askWithin, dohCategory, heuristics, toUnicode } from './safety.js';
+import { bareDestHost, classifyHosts, classifyOffline, destinationHost, inspectDestination, needsDns, safetyHost, askWithin, dohCategory, heuristics, toUnicode } from './safety.js';
 
 const PNG_ASSETS = {
   '/og.png': ogImage,
@@ -129,7 +129,20 @@ const FAQ_DESCRIPTION =
   'Linki (linki.ing) – free link shortener, no sign-up. Answers about free click stats, custom names, no account, and links that do not expire.';
 // The share image is the brand card. Home and /vi use the canonical line as alt.
 const SHARE_IMAGE_ALT = 'Linki — a very good alternative to bitly';
-const BLOCKED_SCHEME_RE = /^(javascript|data|vbscript|file|mailto|tel|blob|about):/i;
+// Browser-internal, local, network and messaging schemes. Anything else with
+// a RFC 3986 scheme and "://" is an app deep link (chotot-app://, myapp://).
+const BLOCKED_SCHEMES = new Set([
+  'javascript', 'data', 'vbscript', 'livescript', 'mocha',
+  'blob', 'about', 'filesystem', 'view-source', 'jar', 'wyciwyg', 'place', 'resource',
+  'chrome', 'chrome-extension', 'chrome-untrusted', 'chrome-search', 'chrome-error', 'chrome-native',
+  'edge', 'opera', 'moz-extension', 'moz-icon', 'safari-extension', 'safari-web-extension',
+  'file', 'ftp', 'ftps', 'sftp', 'ssh', 'scp', 'smb', 'nfs', 'afp', 'dav', 'davs',
+  'ws', 'wss', 'ldap', 'ldaps', 'gopher', 'dict', 'telnet', 'nntp', 'news', 'snews', 'irc', 'ircs', 'rtsp', 'rtmp', 'git',
+  'mailto', 'tel', 'sms', 'smsto', 'mms', 'mmsto', 'facetime', 'facetime-audio', 'callto', 'sip', 'sips', 'cid', 'mid',
+  'intent', 'content', 'android-app', 'ms-msdt', 'ms-settings', 'ms-appinstaller', 'ms-officecmd', 'search-ms', 'shell', 'itms-services',
+]);
+const SCHEME_ERROR = 'Only http, https, and app links (like myapp://) are supported.';
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const REVIEW_BODY_MAX = 4000;
 const REVIEW_LIST_LIMIT = 200;
 const REVIEW_REPLY_CAP = 500;
@@ -569,14 +582,19 @@ async function redirect(request, env, ctx, code, src = null) {
     if (link.status === 'review') return await reviewStep(request, env, link);
     return await messagePage(request, env, 410, 'Link unavailable', 'This short link has been turned off.');
   }
+  const location = safeLocation(link.destination);
+  if (!location) {
+    return await messagePage(request, env, 410, 'Link unavailable', 'This short link has been turned off.');
+  }
   if (shouldCount(request)) {
     // Always the current code, so a scan of a renamed QR code lands on the link.
     ctx.waitUntil(recordClick(request, env, link.code, src));
   }
   // 302 + no-store so browsers never cache the redirect and every click is counted.
+  // No interstitial: Location is the stored destination.
   return new Response(null, {
     status: 302,
-    headers: { Location: link.destination, 'Cache-Control': 'no-store' },
+    headers: { Location: location, 'Cache-Control': 'no-store' },
   });
 }
 
@@ -755,7 +773,7 @@ async function safetyRescan(env) {
   for (const row of missing.results) {
     let host = '';
     try {
-      host = bareDestHost(new URL(row.destination).hostname);
+      host = destinationHost(new URL(row.destination).hostname);
     } catch {
       continue;
     }
@@ -995,7 +1013,11 @@ async function makeLink(env, { ownerId, rawUrl, rawName, ownHost, creatorHash, l
     });
     if (enforce) return safetyRefusal(gate.category);
   }
-  const destHost = checked.hosts.length ? checked.hosts[0].host : bareDestHost(new URL(checked.destination).hostname);
+  // hosts[0] is the destination's own domain. An app action (myapp://open) is
+  // not in that list; an embedded URL must not take its place in dest_host.
+  const destHost = checked.hosts.length && !checked.hosts[0].embedded
+    ? checked.hosts[0].host
+    : destinationHost(new URL(checked.destination).hostname);
   const checkedAt = gate.checked ? now : null;
 
   // A link address can only lead to one place, so a name is first come, first
@@ -1181,7 +1203,7 @@ function viMessage(error) {
   const fixed = {
     'Paste a URL first.': 'Dán một link trước.',
     'That URL is too long.': 'Link này quá dài.',
-    'Only http and https links are supported.': 'Chỉ hỗ trợ link http và https.',
+    'Only http, https, and app links (like myapp://) are supported.': 'Chỉ hỗ trợ link http, https và link ứng dụng (như myapp://).',
     'That does not look like a valid URL.': 'Có vẻ đây không phải là một link hợp lệ.',
     'Links with a username or password in them are not supported.': 'Không hỗ trợ link có tên đăng nhập hoặc mật khẩu.',
     'A short link cannot point back to this site.': 'Link ngắn không thể trỏ về chính trang này.',
@@ -1260,37 +1282,68 @@ function isOwnHost(hostname, ownHost) {
 function checkDestination(raw, ownHost) {
   if (!raw) return { error: 'Paste a URL first.' };
   if (raw.length > MAX_URL_LENGTH) return { error: 'That URL is too long.' };
-  if (BLOCKED_SCHEME_RE.test(raw)) return { error: 'Only http and https links are supported.' };
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  // The URL parser deletes tab and newline before it parses, so a break in
+  // the middle of "javascript" would get through and could also split a
+  // Location header. Reject the controls on the text the visitor pasted.
+  if (CONTROL_RE.test(raw)) return { error: 'That does not look like a valid URL.' };
+  const schemeName = ((/^([a-z][a-z0-9+.-]*):/i.exec(raw) || [])[1] || '').toLowerCase();
+  if (schemeName && BLOCKED_SCHEMES.has(schemeName)) return { error: SCHEME_ERROR };
+  // "://" is a scheme. Anything else, including a bare domain, gets https://.
+  const hierarchical = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+  const custom = hierarchical && schemeName !== 'http' && schemeName !== 'https';
+  const withScheme = hierarchical ? raw : `https://${raw}`;
   let parsed;
   try {
     parsed = new URL(withScheme);
   } catch {
     return { error: 'That does not look like a valid URL.' };
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { error: 'Only http and https links are supported.' };
+  const parsedScheme = parsed.protocol.slice(0, -1).toLowerCase();
+  if (BLOCKED_SCHEMES.has(parsedScheme) || (!custom && parsedScheme !== 'http' && parsedScheme !== 'https')) {
+    return { error: SCHEME_ERROR };
   }
+  if (CONTROL_RE.test(parsed.href)) return { error: 'That does not look like a valid URL.' };
   // "https://bank.com@evil.example" opens evil.example. Refuse the disguise.
   if (parsed.username || parsed.password) {
     return { error: 'Links with a username or password in them are not supported.' };
   }
   // L0 safety: a bare IP address (private ones included), another short-link
   // service, look-alike letters, and the same checks on any http(s) URL
-  // hidden in a query value. hosts feeds the classifier in makeLink.
+  // hidden in a query value. A domain inside an app link is checked too.
+  // hosts feeds the classifier in makeLink.
   const inspected = inspectDestination(parsed);
   if (inspected.refuse) return safetyRefusal(inspected.refuse);
-  if (!parsed.hostname.includes('.')) {
+  // http(s) still needs a dotted host. An app action (myapp://open/123) does not.
+  if (!custom && !parsed.hostname.includes('.')) {
     return { error: 'That does not look like a valid URL.' };
   }
   // The home page is allowed, so a launch link can carry UTM tags. Any other
   // path could be another short link. parsed.pathname is the path the browser
   // requests: /%68ello and // are not home, and "." / ".." are already folded.
-  if (isOwnHost(parsed.hostname, ownHost) && parsed.pathname !== '/') {
+  // A custom scheme does not add the trailing slash http adds, so "" is home too.
+  const path = parsed.pathname || '/';
+  if (isOwnHost(safetyHost(parsed.hostname), ownHost) && path !== '/') {
     return { error: 'A short link cannot point back to this site.' };
   }
   if (parsed.href.length > MAX_URL_LENGTH) return { error: 'That URL is too long.' };
   return { destination: parsed.href, hosts: inspected.hosts };
+}
+
+// The string put in a Location header. The stored value is used as-is when it
+// is http(s) or an app scheme. A blocked scheme or a raw control character
+// never becomes a header, even if a row was written some other way.
+function safeLocation(destination) {
+  if (typeof destination !== 'string' || !destination || CONTROL_RE.test(destination)) return '';
+  let parsed;
+  try {
+    parsed = new URL(destination);
+  } catch {
+    return '';
+  }
+  const scheme = parsed.protocol.slice(0, -1).toLowerCase();
+  if (BLOCKED_SCHEMES.has(scheme)) return '';
+  if (scheme !== 'http' && scheme !== 'https' && !/^[a-z][a-z0-9+.-]*$/.test(scheme)) return '';
+  return destination;
 }
 
 // ---------- safety ----------
@@ -1337,7 +1390,7 @@ const APPEAL_COPY = { en: 'Think this is a mistake? Tell us.', vi: 'Bạn nghĩ 
 function appealUrl(destination = '', vi = false, origin = '') {
   let host = '';
   try {
-    host = bareDestHost(new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(destination) ? destination : `https://${destination}`).hostname);
+    host = destinationHost(new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(destination) ? destination : `https://${destination}`).hostname);
   } catch {
     host = '';
   }
@@ -1399,9 +1452,9 @@ function safetyFilters() {
 
 async function safetyGate(env, hosts) {
   const mode = safetyMode(env);
-  if (mode === 'off' || !hosts || !hosts.length) {
-    return { verdict: 'clear', mode, weak: [], checked: false };
-  }
+  if (mode === 'off') return { verdict: 'clear', mode, weak: [], checked: false };
+  // An app action with nothing embedded has no host to ask about. That check is finished.
+  if (!hosts || !hosts.length) return { verdict: 'clear', mode, weak: [], checked: true };
   const result = await classifyHosts(hosts, {
     db: env.DB,
     filters: safetyFilters(),
@@ -2016,7 +2069,9 @@ async function detailPage(request, env, url, code) {
   const uniqueClicks = Number(people.uniques);
   const qrScans = Number(scans.clicks);
   const shortUrl = `${url.origin}/${link.code}`;
+  const href = safeLocation(link.destination);
   // A turned-off or under-review link never shows its destination as a link.
+  // Neither does a destination that must not be placed in an href.
   const held = link.status === 'blocked' || link.status === 'review';
   const heldNote =
     link.status === 'blocked'
@@ -2044,7 +2099,7 @@ async function detailPage(request, env, url, code) {
       <div>
         <h1>${esc(link.label || link.code)}</h1>
         <p class="meta dest">Goes to ${
-          held ? `<span>${esc(truncate(link.destination, 90))}</span>` : `<a href="${esc(link.destination)}" rel="noopener noreferrer nofollow" target="_blank">${esc(truncate(link.destination, 90))}</a>`
+          held || !href ? `<span>${esc(truncate(link.destination, 90))}</span>` : `<a href="${esc(href)}" rel="noopener noreferrer nofollow" target="_blank">${esc(truncate(link.destination, 90))}</a>`
         } · Created&nbsp;${formatDate(link.created_at + offset)}</p>${heldNote}
       </div>
       <div class="up">
@@ -2177,7 +2232,7 @@ function linkList(links, origin, offset = 0, vi = false, badges = false) {
   return `<ul class="links"${t.listAttrs}>${links
     .map((l, i) => {
       const shortUrl = `${origin}/${l.code}`;
-      const name = l.label || l.destination.replace(/^https?:\/\/(www\.)?/i, '');
+      const name = l.label || l.destination.replace(/^[a-z][a-z0-9+.-]*:\/\/(www\.)?/i, '');
       const letter = (Array.from(name)[0] || '#').toUpperCase();
       const dayNum = localDay(l.created_at, offset);
       return `
@@ -2277,7 +2332,9 @@ const REVIEW_COPY = {
 
 function shownHost(destination) {
   try {
-    return new URL(destination).hostname;
+    const url = new URL(destination);
+    if (url.hostname) return url.hostname;
+    return url.protocol.replace(/:$/, '');
   } catch {
     return '';
   }
@@ -2286,9 +2343,13 @@ function shownHost(destination) {
 async function reviewStep(request, env, link) {
   const url = new URL(request.url);
   if (url.searchParams.get('go') === '1') {
+    const location = safeLocation(link.destination);
+    if (!location) {
+      return await messagePage(request, env, 410, 'Link unavailable', 'This short link has been turned off.');
+    }
     return new Response(null, {
       status: 302,
-      headers: { Location: link.destination, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' },
+      headers: { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' },
     });
   }
   const vi = prefersVietnamese(request);
@@ -2398,13 +2459,14 @@ function reportTarget(raw, url, appeal) {
   } catch {
     return {};
   }
-  if (isOwnHost(parsed.hostname, url.hostname)) {
+  if (isOwnHost(safetyHost(parsed.hostname), url.hostname)) {
     const path = parsed.pathname.toLowerCase().replace(/\+$/, '').replace(/^\/q\//, '/');
     const match = path.match(SHORT_RE);
     return match && !RESERVED.has(match[1]) ? { code: match[1] } : {};
   }
-  if (!appeal || !parsed.hostname.includes('.')) return {};
-  return { host: bareDestHost(parsed.hostname) };
+  const host = destinationHost(parsed.hostname);
+  if (!appeal || !host.includes('.')) return {};
+  return { host };
 }
 
 async function reportPage(request, env, url, vi, state = {}) {
@@ -2497,7 +2559,7 @@ async function submitReport(request, env, url, vi) {
     .first();
   if (Number(recent.n) >= REPORT_LIMIT) return back({ error: t.tooMany, status: 429 });
 
-  const host = link ? link.dest_host || bareDestHost(shownHost(link.destination)) : target.host;
+  const host = link ? link.dest_host || destinationHost(shownHost(link.destination)) : target.host;
   await env.DB.prepare(
     `INSERT INTO abuse_reports (created_at, kind, code, host, reason, note, reporter_hash)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -3163,7 +3225,7 @@ const MCP_TOOLS = [
         url: {
           type: 'string',
           description:
-            'Where the short link goes. http or https. The home page of this site is allowed, and its query string and hash are kept. Any other path on this site is not.',
+            'Where the short link goes. An http or https address, or an app link such as myapp://open. The home page of this site is allowed, and its query string and hash are kept. Any other path on this site is not.',
         },
         name: {
           type: 'string',
@@ -3822,7 +3884,9 @@ function mergeUtm(href, tags) {
     }
   }
   const search = kept.length ? `?${kept.join('&')}` : '';
-  return `${url.origin}${url.pathname}${search}${hash}`;
+  // http(s) origins are real. An app scheme's origin is the string "null".
+  const prefix = url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : `${url.protocol}//${url.host}`;
+  return `${prefix}${url.pathname}${search}${hash}`;
 }
 
 function queryHasUtm(href, key) {

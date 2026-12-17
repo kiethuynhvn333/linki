@@ -2061,7 +2061,7 @@ test('random codes skip retired names', async () => {
 test('bad destinations are refused with a clear message', async () => {
   const cases = [
     ['', /Paste a URL first/],
-    ['javascript:alert(1)', /Only http and https/],
+    ['javascript:alert(1)', /Only http, https, and app links/],
     ['https://bank.example@evil.example/login', /username or password/],
     ['https://linki.test/abcdef', /cannot point back/],
     ['not a url', /does not look like a valid URL/],
@@ -2072,6 +2072,186 @@ test('bad destinations are refused with a clear message', async () => {
     assert.match(await res.text(), message, url);
   }
   assert.equal(await count('SELECT COUNT(*) AS n FROM links WHERE destination LIKE ?', '%evil.example%'), 0);
+});
+
+const CHOTOT = 'chotot-app://www.chotot.com/uu-dai/nhiem-vu?utm_source=abc';
+
+test('an app deep link is stored and opened with a plain 302', async () => {
+  const { code, cookie } = await createLink({ url: CHOTOT, name: 'chotot-deal' });
+  assert.equal(code, 'chotot-deal');
+  assert.equal(await storedDestination(code), CHOTOT);
+  const row = await db.prepare('SELECT dest_host, status FROM links WHERE code = ?').bind(code).first();
+  assert.equal(row.dest_host, 'chotot.com');
+  assert.equal(row.status, 'active');
+
+  const gone = await click(code);
+  assert.equal(gone.status, 302);
+  assert.equal(gone.headers.get('Location'), CHOTOT);
+  assert.equal(gone.headers.get('Cache-Control'), 'no-store');
+  assert.equal(await gone.text(), '');
+  const scan = await click(`q/${code}`, { ip: freshIp() });
+  assert.equal(scan.status, 302);
+  assert.equal(scan.headers.get('Location'), CHOTOT);
+
+  const home = await (await request(`/?new=${code}`, { cookie })).text();
+  assert.ok(home.includes(`Goes to ${CHOTOT}`));
+  const list = await (await request('/links', { cookie })).text();
+  assert.ok(list.includes('chotot-app://www.chotot.com'));
+  const detail = await (await request(`/links/${code}`, { cookie })).text();
+  assert.ok(detail.includes(`href="${CHOTOT}"`));
+  const preview = await request(`/${code}+`);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('Location'), null);
+  const previewHtml = await preview.text();
+  assert.match(previewHtml, /<strong>www\.chotot\.com<\/strong>/);
+  assert.ok(previewHtml.includes(`href="/${code}"`));
+  assert.doesNotMatch(previewHtml, /chotot-app:\/\//, 'the preview does not put the app link in an href');
+
+  const reported = await reportPost({ link: code, reason: 'other', note: 'app link' });
+  assert.equal(reported.status, 303);
+  assert.equal((await db.prepare('SELECT host FROM abuse_reports WHERE code = ?').bind(code).first()).host, 'chotot.com');
+
+  const { cookie: owner } = await createLink();
+  const token = setCookies(await request('/links', { cookie: owner })).mcp.value;
+  const made = await toolCall(token, 'create_link', { url: CHOTOT, name: 'chotot-mcp' });
+  assert.equal(made.isError, undefined);
+  assert.equal(JSON.parse(made.content[0].text).destination, CHOTOT);
+  assert.equal(await goesTo('chotot-mcp'), CHOTOT);
+  const listed = await toolCall(token, 'list_links', {});
+  assert.ok(JSON.parse(listed.content[0].text).links.some((link) => link.destination === CHOTOT && link.slug === 'chotot-mcp'));
+  const tracked = await toolCall(token, 'create_link', { url: CHOTOT, name: 'chotot-utm', utm_medium: 'social' });
+  assert.equal(tracked.isError, undefined);
+  assert.equal(
+    JSON.parse(tracked.content[0].text).destination,
+    'chotot-app://www.chotot.com/uu-dai/nhiem-vu?utm_source=abc&utm_medium=social&utm_content=chotot-utm'
+  );
+
+  const action = await createLink({ url: 'myapp://open/123', name: 'app-open' });
+  assert.equal(await storedDestination(action.code), 'myapp://open/123');
+  assert.equal((await click(action.code)).headers.get('Location'), 'myapp://open/123');
+  const actionRow = await db.prepare('SELECT dest_host, safety_checked_at, status FROM links WHERE code = ?').bind(action.code).first();
+  assert.equal(actionRow.dest_host, 'open');
+  assert.equal(actionRow.status, 'active');
+  assert.ok(actionRow.safety_checked_at > 0, 'no domain to ask DNS about');
+  const actionPreview = await (await request(`/${action.code}+`)).text();
+  assert.match(actionPreview, /<strong>open<\/strong>/);
+
+  const checked = await createLink({ url: 'chotot-app://ok.safetytest.example/deal' });
+  const checkedRow = await db.prepare('SELECT dest_host, safety_checked_at FROM links WHERE code = ?').bind(checked.code).first();
+  assert.equal(checkedRow.dest_host, 'ok.safetytest.example');
+  assert.ok(checkedRow.safety_checked_at > 0);
+
+  const bare = await createLink({ url: 'example.com/sale?ref=1' });
+  assert.equal(await storedDestination(bare.code), 'https://example.com/sale?ref=1');
+  const bareWww = await createLink({ url: 'WWW.Example.COM/Path' });
+  assert.equal(await storedDestination(bareWww.code), 'https://www.example.com/Path');
+
+  const ampersand = 'myapp://open/123?q=a&b=1';
+  const quote = "myapp://open/'x";
+  const marked = await createLink({ url: ampersand, cookie });
+  const quoted = await createLink({ url: quote, cookie });
+  const markedHtml = await (await request(`/links/${marked.code}`, { cookie })).text();
+  const quotedHtml = await (await request(`/links/${quoted.code}`, { cookie })).text();
+  assert.ok(markedHtml.includes('href="myapp://open/123?q=a&amp;b=1"'));
+  assert.ok(quotedHtml.includes('href="myapp://open/&#39;x"'));
+  assert.equal((await click(marked.code, { ip: freshIp() })).headers.get('Location'), ampersand);
+  assert.equal((await click(quoted.code, { ip: freshIp() })).headers.get('Location'), quote);
+});
+
+test('dangerous schemes stay blocked, and app links keep the other URL checks', async () => {
+  const scheme = /Only http, https, and app links \(like myapp:\/\/\) are supported\./;
+  const blocked = [
+    'javascript:alert(1)',
+    'JAVASCRIPT:alert(1)',
+    'javascript://example.com/%0Aalert(1)',
+    'data:text/html,hi',
+    'data://text/html,hi',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd',
+    'blob:https://example.com/uuid',
+    'about:blank',
+    'chrome://settings',
+    'chrome-extension://abc/page.html',
+    'edge://settings',
+    'view-source:https://example.com',
+    'ftp://files.example/a',
+    'ws://example.com/sock',
+    'wss://example.com/sock',
+    'intent://scan/#Intent;scheme=http;end',
+    'mailto:a@b.com',
+    'tel:+84123',
+    'sms:+84123',
+    'ms-msdt:/id',
+  ];
+  for (const url of blocked) {
+    const res = await post('/create', { url });
+    assert.equal(res.status, 400, url);
+    assert.match(await res.text(), scheme, url);
+    assert.equal(await count('SELECT COUNT(*) AS n FROM links WHERE destination = ?', url), 0, url);
+  }
+  const vi = await post('/create', { url: 'ftp://files.example/a', lang: 'vi' }, { headers: { 'CF-Connecting-IP': freshIp() } });
+  const viHtml = await vi.text();
+  assert.match(viHtml, /Chỉ hỗ trợ link http, https và link ứng dụng \(như myapp:\/\/\)\./);
+  assert.match(viHtml, /<html lang="vi">/);
+
+  for (const url of ['java\nscript:alert(1)', 'https://example.com/a\r\nSet-Cookie:x', 'myapp://open/\r\nX:1', 'myapp://open/\x00x']) {
+    const res = await post('/create', { url });
+    assert.equal(res.status, 400, JSON.stringify(url));
+    assert.match(await res.text(), /does not look like a valid URL/, JSON.stringify(url));
+  }
+  const viControl = await post('/create', { url: 'https://exa\nmple.com/', lang: 'vi' }, { headers: { 'CF-Connecting-IP': freshIp() } });
+  assert.match(await viControl.text(), /Có vẻ đây không phải là một link hợp lệ\./);
+
+  const tooLong = await post('/create', { url: `https://example.com/${'a'.repeat(2100)}` });
+  assert.equal(tooLong.status, 400);
+  assert.match(await tooLong.text(), /That URL is too long/);
+
+  for (const url of ['chotot-app://user:pass@www.chotot.com/p', 'myapp://user@open/123']) {
+    const res = await post('/create', { url });
+    assert.equal(res.status, 400, url);
+    assert.match(await res.text(), /username or password/, url);
+  }
+  for (const url of [
+    'chotot-app://linki.test/hello',
+    'myapp://www.linki.ing/promo',
+    'myapp://foo.linki-app.workers.dev/x',
+    'myapp://linki%2etest/hello',
+  ]) {
+    const res = await post('/create', { url });
+    assert.equal(res.status, 400, url);
+    assert.match(await res.text(), /cannot point back/, url);
+  }
+
+  const before = await count('SELECT COUNT(*) AS n FROM links');
+  const safetyIp = freshIp();
+  const refused = [
+    ['myapp://127.0.0.1/x', /bare IP address/],
+    ['myapp://0x7f.1/x', /bare IP address/],
+    ['myapp://[::1]/x', /bare IP address/],
+    ['chotot-app://bit.ly/abc', /already a short link/],
+    ['myapp://bit%2ely/abc', /already a short link/],
+    ['myapp://open/123?url=https://bit.ly/x', /already a short link/],
+    ['myapp://open/123?url=https://gambling.safetytest.example/', /gambling/],
+    ['chotot-app://www.fb88.com/promo', /gambling/],
+    ['myapp://open?u=https%3A%2F%2Ffb88.com%2F', /gambling/],
+  ];
+  for (const [url, message] of refused) {
+    const res = await post('/create', { url }, { headers: { 'CF-Connecting-IP': safetyIp } });
+    assert.equal(res.status, 422, url);
+    assert.match(htmlText(await res.text()), message, url);
+  }
+  assert.equal(await count('SELECT COUNT(*) AS n FROM links'), before);
+
+  const now = Math.floor(Date.now() / 1000);
+  await db.batch([
+    db.prepare('INSERT INTO links (code, owner_id, destination, created_at) VALUES (?, ?, ?, ?)').bind('bad-js', 'f'.repeat(32), 'javascript:alert(1)', now),
+    db.prepare('INSERT INTO links (code, owner_id, destination, created_at) VALUES (?, ?, ?, ?)').bind('bad-cr', 'f'.repeat(32), 'https://example.com/\r\nSet-Cookie: x=1', now),
+  ]);
+  for (const code of ['bad-js', 'bad-cr']) {
+    const res = await click(code, { ip: freshIp() });
+    assert.equal(res.status, 410, code);
+    assert.equal(res.headers.get('Location'), null, code);
+  }
 });
 
 test('a refused form marks the field the mistake is in, on / and /vi', async () => {
@@ -3220,7 +3400,7 @@ test('an owner in UNLIMITED_OWNERS can pass the hour and day limits, and spaces 
     );
     assert.equal(bad.status, 400);
     const badHtml = await bad.text();
-    assert.match(badHtml, /Only http and https/);
+    assert.match(badHtml, /Only http, https, and app links/);
     assertNoSecret(badHtml, [other, secret]);
     assert.equal(
       (await database.prepare('SELECT COUNT(*) AS n FROM links WHERE destination = ?').bind('https://example.com/launch').first()).n,
@@ -3255,7 +3435,7 @@ test('an owner in UNLIMITED_OWNERS can pass the hour and day limits, and spaces 
       arguments: { url: 'javascript:alert(1)' },
     });
     assert.equal(refused.json.result.isError, true);
-    assert.match(refused.json.result.content[0].text, /Only http and https/);
+    assert.match(refused.json.result.content[0].text, /Only http, https, and app links/);
     assertNoSecret(refused.json.result.content[0].text, [listed, other, secret]);
   });
 });
@@ -4891,7 +5071,7 @@ test('/vi form errors and the result-card rename box are Vietnamese; / stays Eng
 
   const viCases = [
     [{ url: '' }, /Dán một link trước\./],
-    [{ url: 'javascript:alert(1)' }, /Chỉ hỗ trợ link http và https\./],
+    [{ url: 'javascript:alert(1)' }, /Chỉ hỗ trợ link http, https và link ứng dụng \(như myapp:\/\/\)\./],
     [{ url: 'https://example.com/x', name: '!!' }, /Tên tùy chỉnh cần ít nhất 3 chữ hoặc số\./],
   ];
   for (const [fields, message] of viCases) {
@@ -4901,7 +5081,7 @@ test('/vi form errors and the result-card rename box are Vietnamese; / stays Eng
   }
   const enCases = [
     [{ url: '' }, /Paste a URL first\./],
-    [{ url: 'javascript:alert(1)' }, /Only http and https links are supported\./],
+    [{ url: 'javascript:alert(1)' }, /Only http, https, and app links \(like myapp:\/\/\) are supported\./],
     [{ url: 'https://example.com/x', name: '!!' }, /A custom name needs at least 3 letters or numbers\./],
   ];
   for (const [fields, message] of enCases) {
@@ -5325,6 +5505,9 @@ test('the daily job re-checks old links, blocks for the next click, and leaves a
       ['old-down', 'https://down-r.mockdns.net/', 'down-r.mockdns.net', null, null],
       ['old-short', 'https://bit.ly/abc', 'bit.ly', null, null],
       ['old-embed', 'https://shopee.vn/?r=https%3A%2F%2Fbong88.com', 'shopee.vn', null, null],
+      ['old-app', 'chotot-app://www.fb88.com/promo', null, null, null],
+      ['old-app-embed', 'myapp://open?u=https://bong88.com/', null, null, null],
+      ['old-action', 'myapp://open/123', null, null, null],
       ['fresh-bad', 'https://jun88.club/', 'jun88.club', null, now - 3600],
     ];
     await database.batch(rows.map(([code, destination, host, source, checked]) =>
@@ -5341,12 +5524,25 @@ test('the daily job re-checks old links, blocks for the next click, and leaves a
     assert.equal((await state('old-admin')).status, 'active', 'an admin decision is final');
     assert.equal((await state('fresh-bad')).status, 'active', 'checked within 7 days: not due');
     assert.equal((await state('old-short')).status, 'active', 'an old link to another shortener is not turned off after the fact');
+    assert.deepEqual(
+      { status: (await state('old-app')).status, category: (await state('old-app')).safety_category, host: (await state('old-app')).dest_host },
+      { status: 'blocked', category: 'gambling', host: 'fb88.com' }
+    );
+    const appEmbed = await state('old-app-embed');
+    assert.equal(appEmbed.status, 'blocked');
+    assert.equal(appEmbed.dest_host, 'open', 'the app action stays the host; the embedded site is what was blocked');
+    const action = await state('old-action');
+    assert.equal(action.status, 'active');
+    assert.equal(action.dest_host, 'open');
+    assert.ok(action.safety_checked_at >= now, 'an app action with no domain is checked without DNS');
     const clean = await state('old-clean');
     assert.equal(clean.status, 'active');
     assert.ok(clean.safety_checked_at >= now);
     assert.equal((await state('old-down')).safety_checked_at, null, 'no DNS answer: still due tomorrow');
     const events = await database.prepare("SELECT code, host, category, source, via, detail FROM safety_events WHERE event = 'rescan_blocked' ORDER BY code").all();
     assert.deepEqual(events.results.map((r) => `${r.code} ${r.host} ${r.category} ${r.source} ${r.via} ${r.detail}`), [
+      'old-app fb88.com gambling list cron list:fb88.com',
+      'old-app-embed bong88.com gambling list cron embedded list:bong88.com',
       'old-dns adult-r.mockdns.net adult dns cron dns:family',
       'old-embed bong88.com gambling list cron embedded list:bong88.com',
       'old-list fb88.com gambling list cron list:fb88.com',
