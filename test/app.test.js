@@ -4,7 +4,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Miniflare, createFetchMock } from 'miniflare';
 import { renderQrSvg, renderQrPng } from '../src/qr.js';
@@ -6019,4 +6022,196 @@ test('the daily canary opens one queue entry when linki.ing itself is filtered',
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal((await database.prepare("SELECT COUNT(*) AS n FROM abuse_reports").first()).n, 0);
   }, dnsMock({ 'family linki.ing': DNS_CLEAN }));
+});
+
+// ---------- read-only MCP token ----------
+
+const READ_ONLY_OWNER = 'readonly-glama-test';
+const READ_ONLY_ERROR = 'This token is read-only and cannot modify links.';
+const MCP_TOOL_NAMES = [
+  'list_links',
+  'link_report',
+  'clicks_summary',
+  'create_link',
+  'get_qr_code',
+  'save_campaign',
+  'list_campaigns',
+  'get_campaign',
+];
+
+async function insertMcpToken(token, ownerId, { readOnly = 0 } = {}) {
+  await db.prepare('DELETE FROM mcp_tokens WHERE owner_id = ?').bind(ownerId).run();
+  await db
+    .prepare('INSERT INTO mcp_tokens (token_hash, owner_id, created_at, read_only) VALUES (?, ?, ?, ?)')
+    .bind(sha(token), ownerId, Math.floor(Date.now() / 1000), readOnly)
+    .run();
+}
+
+async function bearerRpc(token, method, params) {
+  const res = await request('/mcp', {
+    method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
+}
+
+async function d1WriteCounts() {
+  return {
+    links: await count('SELECT COUNT(*) AS n FROM links'),
+    campaigns: await count('SELECT COUNT(*) AS n FROM campaigns'),
+    clicks: await count('SELECT COUNT(*) AS n FROM clicks'),
+    tokens: await count('SELECT COUNT(*) AS n FROM mcp_tokens'),
+  };
+}
+
+test('the read-only MCP migration only adds one column and matches schema.sql', async () => {
+  const migration = readFileSync(`${ROOT}migrations/0010_mcp_read_only.sql`, 'utf8');
+  const schema = readFileSync(`${ROOT}schema.sql`, 'utf8');
+  const code = migration.replace(/^--.*$/gm, '');
+  assert.match(code, /ALTER TABLE mcp_tokens ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;/);
+  assert.doesNotMatch(code, /\b(DROP|UPDATE|DELETE|CREATE|INSERT)\b/i);
+  assert.equal((code.match(/;/g) || []).length, 1);
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS mcp_tokens \([^)]*\bread_only\s+INTEGER NOT NULL DEFAULT 0\s*\)/);
+  assert.doesNotMatch(schema, /\bALTER\b/);
+  const columns = (await db.prepare("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('mcp_tokens') ORDER BY cid").all()).results;
+  assert.deepEqual(
+    columns.map((column) => column.name),
+    ['token_hash', 'owner_id', 'created_at', 'read_only']
+  );
+  const readOnly = columns.find((column) => column.name === 'read_only');
+  assert.equal(readOnly.type, 'INTEGER');
+  assert.equal(readOnly.notnull, 1);
+  assert.equal(String(readOnly.dflt_value), '0');
+  const ownerId = randomOwnerId();
+  const token = `legacy-token-${ownerId}`;
+  await db
+    .prepare('INSERT INTO mcp_tokens (token_hash, owner_id, created_at) VALUES (?, ?, ?)')
+    .bind(sha(token), ownerId, Math.floor(Date.now() / 1000))
+    .run();
+  const row = await db.prepare('SELECT read_only FROM mcp_tokens WHERE owner_id = ?').bind(ownerId).first();
+  assert.equal(row.read_only, 0);
+  await db.prepare('DELETE FROM mcp_tokens WHERE owner_id = ?').bind(ownerId).run();
+});
+
+test('POST /mcp accepts a read-only token as Bearer and refuses every write', async () => {
+  const token = `readonly-bearer-${randomBytes(16).toString('hex')}`;
+  await insertMcpToken(token, READ_ONLY_OWNER, { readOnly: 1 });
+  const before = await d1WriteCounts();
+
+  const init = await bearerRpc(token, 'initialize', { protocolVersion: '2026-07-28', capabilities: {} });
+  assert.equal(init.status, 200);
+  assert.equal(init.json.result.serverInfo.name, 'Linki');
+
+  const ping = await bearerRpc(token, 'ping', {});
+  assert.equal(ping.status, 200);
+  assert.deepEqual(ping.json.result, {});
+
+  const notified = await request('/mcp', {
+    method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  });
+  assert.equal(notified.status, 202);
+
+  const tools = (await bearerRpc(token, 'tools/list', {})).json.result.tools;
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    MCP_TOOL_NAMES
+  );
+
+  const listed = JSON.parse((await bearerRpc(token, 'tools/call', { name: 'list_links', arguments: {} })).json.result.content[0].text);
+  assert.deepEqual(listed.links, []);
+  const summary = JSON.parse(
+    (await bearerRpc(token, 'tools/call', { name: 'clicks_summary', arguments: { days: 7 } })).json.result.content[0].text
+  );
+  assert.equal(summary.clicks, 0);
+  assert.equal(summary.unique_visitors, 0);
+  const report = (await bearerRpc(token, 'tools/call', { name: 'link_report', arguments: { slug: 'no-such-link', days: 7 } })).json.result;
+  assert.equal(report.isError, true);
+  assert.doesNotMatch(report.content[0].text, /read-only/);
+
+  for (const [name, args] of [
+    ['create_link', { url: 'https://example.com/readonly-should-fail', name: 'readonly-fail' }],
+    ['save_campaign', { name: 'spring-sale', utm_source: 'threads', utm_medium: 'social', utm_campaign: 'spring-sale' }],
+    ['get_qr_code', { slug: 'hello' }],
+    ['list_campaigns', {}],
+    ['get_campaign', { name: 'spring-sale' }],
+    ['rename_link', { slug: 'hello', name: 'renamed' }],
+    ['delete_link', { slug: 'hello' }],
+    ['not_a_tool', {}],
+  ]) {
+    const refused = await bearerRpc(token, 'tools/call', { name, arguments: args });
+    assert.equal(refused.status, 200, name);
+    assert.equal(refused.json.result.isError, true, name);
+    assert.equal(refused.json.result.content[0].text, READ_ONLY_ERROR, name);
+  }
+
+  assert.deepEqual(await d1WriteCounts(), before);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM links WHERE owner_id = ?', READ_ONLY_OWNER), 0);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM campaigns WHERE owner_id = ?', READ_ONLY_OWNER), 0);
+});
+
+test('POST /mcp still rejects a regular mcp_tokens token as Bearer', async () => {
+  const made = await createLink({ name: 'bearer-legacy' });
+  const token = setCookies(await request('/links', { cookie: made.cookie })).mcp.value;
+  const res = await bearerRpc(token, 'tools/list', {});
+  assert.equal(res.status, 401);
+  assert.match(res.json.error, /invalid_token|unauthorized/);
+  assert.equal((await rpc(token, 'tools/list')).status, 200);
+  const created = await toolCall(token, 'create_link', { url: 'https://example.com/legacy-path', name: 'legacy-path' });
+  assert.equal(created.isError, undefined);
+  assert.equal(JSON.parse(created.content[0].text).slug, 'legacy-path');
+});
+
+test('POST /mcp/<read-only token> enforces read-only the same way as Bearer', async () => {
+  const token = `readonly-path-${randomBytes(16).toString('hex')}`;
+  await insertMcpToken(token, `${READ_ONLY_OWNER}-path`, { readOnly: 1 });
+  const before = await d1WriteCounts();
+
+  assert.equal((await rpc(token, 'initialize', { protocolVersion: '2026-07-28', capabilities: {} })).status, 200);
+  assert.equal((await rpc(token, 'ping', {})).status, 200);
+  assert.deepEqual(
+    (await rpc(token, 'tools/list')).json.result.tools.map((tool) => tool.name),
+    MCP_TOOL_NAMES
+  );
+  const listed = JSON.parse((await rpc(token, 'tools/call', { name: 'list_links' })).json.result.content[0].text);
+  assert.deepEqual(listed.links, []);
+  const summary = JSON.parse((await rpc(token, 'tools/call', { name: 'clicks_summary', arguments: { days: 7 } })).json.result.content[0].text);
+  assert.equal(summary.clicks, 0);
+
+  for (const name of ['create_link', 'save_campaign', 'get_qr_code', 'rename_link', 'delete_link']) {
+    const refused = await rpc(token, 'tools/call', {
+      name,
+      arguments: name === 'create_link' ? { url: 'https://example.com/path-readonly' } : { name: 'spring-sale', slug: 'hello' },
+    });
+    assert.equal(refused.status, 200, name);
+    assert.equal(refused.json.result.isError, true, name);
+    assert.equal(refused.json.result.content[0].text, READ_ONLY_ERROR, name);
+  }
+  assert.deepEqual(await d1WriteCounts(), before);
+});
+
+test('mint-readonly-token writes a 0600 file and SQL without printing the token', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'linki-readonly-'));
+  const out = join(dir, 'token');
+  const sqlOut = join(dir, 'rotate.sql');
+  try {
+    const ran = spawnSync(process.execPath, [`${ROOT}scripts/mint-readonly-token.mjs`, '--out', out, '--sql-out', sqlOut], {
+      encoding: 'utf8',
+    });
+    assert.equal(ran.status, 0, ran.stderr);
+    const token = readFileSync(out, 'utf8').trim();
+    assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(statSync(out).mode & 0o777, 0o600);
+    assert.equal(ran.stdout.includes(token), false);
+    assert.equal(ran.stderr.includes(token), false);
+    assert.match(ran.stdout, /DELETE FROM mcp_tokens WHERE owner_id = 'readonly-glama-test';/);
+    assert.match(ran.stdout, /INSERT INTO mcp_tokens \(token_hash, owner_id, created_at, read_only\) VALUES \('[0-9a-f]{64}', 'readonly-glama-test', \d+, 1\);/);
+    assert.equal(ran.stdout.includes(sha(token)), true);
+    assert.equal(readFileSync(sqlOut, 'utf8'), ran.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

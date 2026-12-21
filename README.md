@@ -60,6 +60,8 @@ Linki stores a SHA-256 hash of the connector token, and the same for OAuth codes
 
 `migrations/0007_oauth.sql` adds `oauth_clients`, `oauth_consents`, `oauth_codes`, and `oauth_tokens`. It does not change existing tables. Apply it before deploying this Worker. The daily cron also deletes expired rows from those new tables.
 
+A directory health check can use a read-only token on `https://linki.ing/mcp` with `Authorization: Bearer <token>`. `migrations/0010_mcp_read_only.sql` adds `mcp_tokens.read_only`. A token with `read_only = 1` can `initialize`, `tools/list`, `list_links`, `link_report`, and `clicks_summary`. Every other tool call is refused. A normal connector token is still refused as Bearer on `/mcp`. Mint or rotate one with `node scripts/mint-readonly-token.mjs --out <path>`: the raw token is written only to that `0600` file, and the SQL on stdout can be applied with `wrangler d1 execute`. The default owner is `readonly-glama-test`.
+
 ## Run locally
 ```
 npm install
@@ -132,6 +134,7 @@ To try it locally, put a throwaway `REVIEW_KEY` in `.dev.vars` (that file stays 
 - `src/safety.js`, `src/safety-terms.js`, `src/bloom.js`: the safety gate, its word and domain lists, and the Bloom filter reader. `src/safety-lists.bin` is built by `node scripts/build-safety-lists.mjs` from the Blocklist Project lists at a pinned commit.
 - `assets/`: the share image (`og.svg`, `og.png`), the PNG icons, and the Bricolage Grotesque subset used to draw the wordmark. `scripts/render-og.sh` rebuilds the PNGs.
 - `migrations/`: the D1 tables, applied in order by `wrangler d1 migrations apply`. `schema.sql` is the same tables, written so it can be applied more than once.
+- `scripts/mint-readonly-token.mjs`: mint or rotate a read-only MCP token for a directory health check. The raw token is written only to `--out`.
 - `test/app.test.js`: end-to-end tests. `test/safety.test.js`: unit tests for the safety gate.
 - `wrangler.toml`: Worker, custom domains, daily cron, logs, and database config.
 - `CHANGES.md`: notes on the current design.
