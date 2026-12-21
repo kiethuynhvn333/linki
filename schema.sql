@@ -7,6 +7,8 @@
 -- 'qr' for a QR scan (/q/<code>).
 -- dest_host, safety_* and the safety tables at the bottom match
 -- migrations/0009_safety.sql. links.status is 'active', 'blocked' or 'review'.
+-- mcp_tokens.read_only matches migrations/0010_mcp_read_only.sql: 0 for a
+-- normal connector, 1 for a read-only directory health-check token.
 
 CREATE TABLE IF NOT EXISTS links (
   code         TEXT PRIMARY KEY,
@@ -44,7 +46,8 @@ CREATE INDEX IF NOT EXISTS idx_clicks_code_visitor ON clicks (code, visitor_hash
 CREATE TABLE IF NOT EXISTS mcp_tokens (
   token_hash TEXT PRIMARY KEY,
   owner_id   TEXT NOT NULL UNIQUE,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  read_only  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS review_comments (

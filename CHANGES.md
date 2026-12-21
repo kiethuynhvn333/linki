@@ -1,3 +1,9 @@
+# Read-only MCP token (21 Dec 2026)
+
+A directory health check can call `https://linki.ing/mcp` with `Authorization: Bearer <token>` using a read-only `mcp_tokens` row. `initialize`, `tools/list`, `list_links`, `link_report`, and `clicks_summary` work. Any other tool call is refused and writes nothing. A normal connector token is still 401 as Bearer on `/mcp`. The same read-only flag is enforced on `/mcp/<token>`.
+
+Database: `migrations/0010_mcp_read_only.sql` adds `mcp_tokens.read_only INTEGER NOT NULL DEFAULT 0`. Existing rows stay 0. Apply it before deploying this Worker. Mint or rotate the token with `node scripts/mint-readonly-token.mjs --out <path>`.
+
 # Underscores in custom link names (13 Dec 2026)
 
 A custom link name can include underscores as well as letters, numbers and hyphens. The length is unchanged: 3 to 120 characters, still starting and ending with a letter or number.

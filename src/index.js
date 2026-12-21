@@ -3464,12 +3464,12 @@ async function mcpEndpoint(request, env, url) {
     return mcpJson({ error: 'Unauthorized' }, 401, cors);
   }
   try {
-    const ownerId = await ownerForMcpToken(env, token);
-    if (!ownerId) return mcpJson({ error: 'Unauthorized' }, 401, cors);
+    const found = await ownerForMcpToken(env, token);
+    if (!found) return mcpJson({ error: 'Unauthorized' }, 401, cors);
     if (request.method !== 'POST') {
       return mcpJson({ error: 'Method not allowed' }, 405, cors, { Allow: 'POST' });
     }
-    return await mcpPost(request, env, url, ownerId, cors);
+    return await mcpPost(request, env, url, found.ownerId, cors, found.readOnly);
   } catch (err) {
     console.error(err);
     return rpcError(null, -32603, 'Linki could not complete that request. Please try again in a moment.', cors, 500);
@@ -3478,14 +3478,17 @@ async function mcpEndpoint(request, env, url) {
 
 async function ownerForMcpToken(env, token) {
   if (!/^[A-Za-z0-9_-]{20,200}$/.test(token)) return null;
-  const row = await env.DB.prepare('SELECT owner_id FROM mcp_tokens WHERE token_hash = ?')
+  const row = await env.DB.prepare('SELECT owner_id, read_only FROM mcp_tokens WHERE token_hash = ?')
     .bind(await sha256(token))
     .first();
-  return row ? row.owner_id : null;
+  if (!row) return null;
+  return { ownerId: row.owner_id, readOnly: row.read_only === 1 };
 }
 
 // Shared /mcp endpoint. A bearer access token is the browser that approved the
 // app. From there the tools, limits, and created_via are the legacy path's.
+// A read-only mcp_tokens row is also accepted here, for a directory health
+// check. A normal connector token is not: that token stays on /mcp/<token>.
 async function mcpBearer(request, env, url) {
   const cors = mcpCors(request);
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -3494,11 +3497,18 @@ async function mcpBearer(request, env, url) {
   if (!match) return mcpUnauthorized(url, cors, false);
   try {
     const ownerId = await ownerForAccessToken(env, match[1], url.origin);
-    if (!ownerId) return mcpUnauthorized(url, cors, true);
+    if (ownerId) {
+      if (request.method !== 'POST') {
+        return mcpJson({ error: 'Method not allowed' }, 405, cors, { Allow: 'POST' });
+      }
+      return await mcpPost(request, env, url, ownerId, cors, false);
+    }
+    const found = await ownerForMcpToken(env, match[1]);
+    if (!found || !found.readOnly) return mcpUnauthorized(url, cors, true);
     if (request.method !== 'POST') {
       return mcpJson({ error: 'Method not allowed' }, 405, cors, { Allow: 'POST' });
     }
-    return await mcpPost(request, env, url, ownerId, cors);
+    return await mcpPost(request, env, url, found.ownerId, cors, true);
   } catch (err) {
     console.error(err);
     return rpcError(null, -32603, 'Linki could not complete that request. Please try again in a moment.', cors, 500);
@@ -3566,7 +3576,12 @@ async function readRpcRequest(request, cors) {
   return { msg, id };
 }
 
-async function mcpPost(request, env, url, ownerId, cors) {
+// tools/list still returns every tool, so a directory can see the full set.
+// tools/call on a read-only token may run only these three.
+const MCP_READ_ONLY_TOOLS = new Set(['list_links', 'link_report', 'clicks_summary']);
+const MCP_READ_ONLY_ERROR = 'This token is read-only and cannot modify links.';
+
+async function mcpPost(request, env, url, ownerId, cors, readOnly = false) {
   const parsed = await readRpcRequest(request, cors);
   if (parsed.response) return parsed.response;
   const { msg, id } = parsed;
@@ -3574,6 +3589,13 @@ async function mcpPost(request, env, url, ownerId, cors) {
   if (msg.method === 'ping') return rpcResult(id, {}, cors);
   if (msg.method === 'tools/list') return rpcResult(id, { tools: MCP_TOOLS }, cors);
   if (msg.method === 'tools/call') {
+    if (readOnly) {
+      const name =
+        msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params) ? msg.params.name : undefined;
+      if (!MCP_READ_ONLY_TOOLS.has(name)) {
+        return rpcResult(id, toolError(MCP_READ_ONLY_ERROR), cors);
+      }
+    }
     const result = await callTool(request, env, url, ownerId, msg.params);
     if (result.rpcError) return rpcError(id, result.rpcError.code, result.rpcError.message, cors);
     return rpcResult(id, result, cors);
