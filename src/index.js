@@ -166,7 +166,7 @@ const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><d
 // Search engines and the named AI crawlers may read the public pages and the
 // share images. Short links stay closed. A crawler that matches a named group
 // ignores *, so the AI group repeats the public allowlist (RFC 9309). The
-// /vs/bitly and /vi/vs/bitly are on the public allowlist, same $ and ? lines as /faq, in both the * group and the AI group. Link-preview
+// /vs/bitly, /vi/vs/bitly, /vs/tinyurl and /vi/vs/tinyurl are on the public allowlist, same $ and ? lines as /faq, in both the * group and the AI group. Link-preview
 // crawlers may read short links and the homepage. Private routes stay closed.
 // A rule is a prefix, so each private route ends with `$` (the URL ends there)
 // and has a `?` line for that same path with a query. `$` does not match a
@@ -192,6 +192,10 @@ const ROBOTS_TXT = [
   'Allow: /vs/bitly?',
   'Allow: /vi/vs/bitly$',
   'Allow: /vi/vs/bitly?',
+  'Allow: /vs/tinyurl$',
+  'Allow: /vs/tinyurl?',
+  'Allow: /vi/vs/tinyurl$',
+  'Allow: /vi/vs/tinyurl?',
   'Allow: /llms.txt$',
   'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
   'Allow: /sitemap.xml$',
@@ -238,6 +242,10 @@ const ROBOTS_TXT = [
   'Allow: /vs/bitly?',
   'Allow: /vi/vs/bitly$',
   'Allow: /vi/vs/bitly?',
+  'Allow: /vs/tinyurl$',
+  'Allow: /vs/tinyurl?',
+  'Allow: /vi/vs/tinyurl$',
+  'Allow: /vi/vs/tinyurl?',
   'Allow: /llms.txt$',
   'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
   'Allow: /sitemap.xml$',
@@ -328,6 +336,8 @@ Key facts:
 - [FAQ](https://linki.ing/faq): common questions
 - [Linki vs Bitly](https://linki.ing/vs/bitly): how Linki compares with Bitly Free and Bitly Core
 - [Linki và Bitly](https://linki.ing/vi/vs/bitly): so sánh Linki với Bitly Free và Bitly Core
+- [Linki vs TinyURL](https://linki.ing/vs/tinyurl): how Linki compares with TinyURL Free and TinyURL Pro
+- [Linki và TinyURL](https://linki.ing/vi/vs/tinyurl): so sánh Linki với TinyURL Free và TinyURL Pro
 - [Trang chủ (Tiếng Việt)](https://linki.ing/vi): rút gọn link, câu hỏi thường gặp
 - [Connect an agent](https://linki.ing/docs/mcp): Claude, ChatGPT, Cursor setup and MCP tools
 - [Privacy](https://linki.ing/privacy): what is stored
@@ -369,6 +379,14 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/bitly"/></url>
+  <url><loc>https://linki.ing/vs/tinyurl</loc><lastmod>2026-12-25</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/tinyurl"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/tinyurl"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/tinyurl"/></url>
+  <url><loc>https://linki.ing/vi/vs/tinyurl</loc><lastmod>2026-12-25</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/tinyurl"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/tinyurl"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/tinyurl"/></url>
 </urlset>
 `;
 
@@ -414,6 +432,9 @@ const worker = {
       // vs is reserved. These pages are matched here, before short-link lookup.
       if ((path === '/vs/bitly' || path === '/vi/vs/bitly') && method === 'GET') {
         return vsBitlyPage(request, env, url, path === '/vi/vs/bitly');
+      }
+      if ((path === '/vs/tinyurl' || path === '/vi/vs/tinyurl') && method === 'GET') {
+        return vsTinyurlPage(request, env, url, path === '/vi/vs/tinyurl');
       }
       if ((path === '/safety' || path === '/vi/safety') && method === 'GET') return safetyPage(request, env, url, path === '/vi/safety');
       if (path === '/report' || path === '/vi/report') {
@@ -1734,12 +1755,14 @@ function faqRows(items, heading, vi) {
   const more = vi
     ? '<p><a href="/vi/vs/bitly">So sánh với Bitly</a></p>'
     : '<p><a href="/vs/bitly">Linki vs Bitly</a></p>';
+  // /faq only. /vi keeps the Vietnamese FAQ body unchanged.
+  const tiny = vi ? '' : '<p>Comparing with TinyURL? <a href="/vs/tinyurl">Linki vs TinyURL</a></p>';
   const safetyUrl = vi ? 'https://linki.ing/vi/safety' : 'https://linki.ing/safety';
   const safetyHref = vi ? '/vi/safety' : '/safety';
   return items
     .map(([q, a], i) => {
       const answer = markup(a).replaceAll(safetyUrl, `<a href="${safetyHref}">${safetyUrl}</a>`);
-      return `<${heading}>${markup(q)}</${heading}><p>${answer}</p>${i === 1 || i === 4 ? more : ''}`;
+      return `<${heading}>${markup(q)}</${heading}><p>${answer}</p>${i === 1 || i === 4 ? more : ''}${i === 1 ? tiny : ''}`;
     })
     .join('');
 }
@@ -1899,6 +1922,148 @@ async function vsBitlyPage(request, env, url, vi) {
     owner: getOwner(request),
     review: await reviewOn(request, env),
     jsonLd: [vsBitlyWebPage(url.origin, vi)],
+  });
+}
+
+// One comparison, two languages. TinyURL cells are the 25 Dec 2026 check.
+const VS_TINYURL_EN = {
+  h1: 'Linki vs TinyURL',
+  shortLabel: 'Short answer:',
+  short:
+    "Linki and TinyURL both let you make a short link without an account. The difference is click stats. Linki shows daily clicks and unique visitors for free. TinyURL's Free plan doesn't include click tracking or an analytics dashboard; those start on TinyURL Pro, $9/month billed yearly. TinyURL is the better pick if you need your own branded domain, detailed reports on where clicks come from, or bulk link creation.",
+  columns: ['', 'Linki', 'TinyURL Free', 'TinyURL Pro'],
+  rows: [
+    ['Account needed to make a link', 'No', 'No', 'Yes (paid account)'],
+    ['Price', 'Free, no paid plan', '$0', '$9/month, billed yearly ($108); $11/month billed monthly'],
+    ['Click stats', 'Daily clicks and unique visitors, free', 'Not included', 'Unlimited tracked clicks, 2 years of history'],
+    ['Custom short link names', 'Free', 'Yes (at least 5 characters)', 'Yes'],
+    ['QR codes', 'Yes, free', 'Yes', 'Yes'],
+    ['Ad page before the destination', 'No (plain 302 redirect)', "Only links made with TinyURL's old API show one", 'No'],
+    ['Edit a link after creating it', 'Rename the short link', 'No', 'Yes'],
+    ['Branded domains', 'No', 'No (paid plans)', '3'],
+    ['Click details like country or referrer', 'No', 'No', 'Yes'],
+    ['Use from ChatGPT or Claude', 'Yes, no account', 'API available', 'API available'],
+  ],
+  note: "TinyURL details from tinyurl.com/app/pricing and TinyURL's help pages, checked 25 December 2026. Plans change; see TinyURL's pricing page for the latest.",
+  linkiTitle: 'When Linki is the better pick',
+  linki: [
+    [
+      'You want click stats without paying.',
+      "Every Linki link shows daily clicks and daily unique visitors, with no account. TinyURL's Free plan doesn't include click tracking.",
+    ],
+    ["You don't want another account.", "Paste a link and you're done. No email, no password."],
+    ['You want a readable name.', 'Pick what comes after linki.ing/, like linki.ing/launch. Custom names are free.'],
+    ['You want a QR code for free.', 'Every Linki short link has one.'],
+    ["You don't want an ad page in front of your link.", 'Linki sends visitors straight to your page with a plain 302 redirect.'],
+    ['You work in an AI assistant.', 'Linki connects to Claude, ChatGPT and Cursor without an account.'],
+  ],
+  otherTitle: 'When TinyURL is the better pick',
+  other: [
+    [
+      'You need your own branded domain',
+      ", like go.yourbrand.com. TinyURL's paid plans include branded domains. Linki only makes linki.ing links.",
+    ],
+    [
+      'You need to know where clicks come from',
+      ", such as countries, referrers, devices or browsers. TinyURL Pro has these reports; Linki doesn't record them.",
+    ],
+    ['You need to change where a link goes, or delete it.', "TinyURL's paid plans can edit and delete links."],
+    ['You create links in bulk.', "TinyURL's Bulk plan is built for high link volumes."],
+    ['You want a long-established service.', 'TinyURL has shortened links since 2002.'],
+  ],
+  stepsTitle: 'How to switch',
+  steps: [
+    'Open linki.ing and paste the long link you used with TinyURL.',
+    'Type the name you want after linki.ing/ (optional) and press Create link.',
+    'Share the new short link. Its clicks show under Your links in the same browser.',
+  ],
+  cookie: 'Your list lives in this browser and stays as long as you keep its cookie. It renews each time you visit.',
+  seeAlso: 'See also: <a href="/vs/bitly">Linki vs Bitly</a> · <a href="/faq">FAQ</a>',
+  cta: 'Make a short link →',
+  ctaHref: '/',
+};
+const VS_TINYURL_VI = {
+  h1: 'Linki và TinyURL',
+  shortLabel: 'Trả lời ngắn:',
+  short:
+    'Cả Linki và TinyURL đều cho tạo link ngắn mà không cần tài khoản. Khác biệt nằm ở thống kê click. Linki hiển thị số lượt click và số người xem duy nhất theo ngày, miễn phí. Gói Free của TinyURL không có theo dõi click hay bảng thống kê; muốn có phải dùng TinyURL Pro, 9 USD/tháng, thanh toán theo năm. TinyURL phù hợp hơn nếu bạn cần tên miền thương hiệu riêng, báo cáo chi tiết về nguồn click, hoặc tạo link hàng loạt.',
+  columns: ['', 'Linki', 'TinyURL Free', 'TinyURL Pro'],
+  rows: [
+    ['Cần tài khoản để tạo link', 'Không', 'Không', 'Có (tài khoản trả phí)'],
+    ['Giá', 'Miễn phí, không có gói trả phí', '0 USD', '9 USD/tháng, thanh toán theo năm (108 USD); 11 USD/tháng nếu thanh toán theo tháng'],
+    ['Thống kê click', 'Lượt click và người xem duy nhất theo ngày, miễn phí', 'Không có', 'Không giới hạn lượt click được theo dõi, lưu lịch sử 2 năm'],
+    ['Tự đặt tên link', 'Miễn phí', 'Có (ít nhất 5 ký tự)', 'Có'],
+    ['Mã QR', 'Có, miễn phí', 'Có', 'Có'],
+    ['Trang quảng cáo trước trang đích', 'Không (chuyển hướng 302 trực tiếp)', 'Chỉ link tạo bằng API cũ của TinyURL mới hiện', 'Không'],
+    ['Sửa link sau khi tạo', 'Đổi tên link ngắn', 'Không', 'Có'],
+    ['Tên miền thương hiệu riêng', 'Không', 'Không (chỉ gói trả phí)', '3'],
+    ['Chi tiết click như quốc gia, nguồn truy cập', 'Không', 'Không', 'Có'],
+    ['Dùng trong ChatGPT hoặc Claude', 'Có, không cần tài khoản', 'Có API', 'Có API'],
+  ],
+  note: 'Thông tin TinyURL lấy từ tinyurl.com/app/pricing và trang trợ giúp của TinyURL, kiểm tra ngày 25/12/2026. Bảng giá có thể thay đổi.',
+  linkiTitle: 'Khi nào nên chọn Linki',
+  linki: [
+    [
+      'Muốn xem thống kê click mà không trả tiền.',
+      'Mỗi link trên Linki đều có số lượt click và số người xem duy nhất theo ngày, không cần tài khoản. Gói Free của TinyURL không có theo dõi click.',
+    ],
+    ['Không muốn tạo thêm tài khoản.', 'Dán link là xong, không cần email hay mật khẩu.'],
+    ['Muốn link dễ đọc.', 'Tự chọn phần sau linki.ing/, ví dụ linki.ing/khuyenmai. Đặt tên riêng là miễn phí.'],
+    ['Cần mã QR miễn phí.', 'Mỗi link ngắn của Linki đều có mã QR.'],
+    ['Không muốn trang quảng cáo chen trước link.', 'Linki đưa người xem thẳng đến trang của bạn bằng chuyển hướng 302 trực tiếp.'],
+    ['Hay làm việc với trợ lý AI.', 'Linki kết nối với Claude, ChatGPT và Cursor mà không cần tài khoản.'],
+  ],
+  otherTitle: 'Khi nào nên chọn TinyURL',
+  other: [
+    [
+      'Cần tên miền thương hiệu riêng',
+      ', ví dụ go.thuonghieu.vn. Các gói trả phí của TinyURL có tên miền thương hiệu. Linki chỉ tạo link linki.ing.',
+    ],
+    [
+      'Cần biết click đến từ đâu',
+      ', như quốc gia, nguồn truy cập, thiết bị hay trình duyệt. TinyURL Pro có các báo cáo này; Linki không ghi nhận.',
+    ],
+    ['Cần đổi trang đích của link hoặc xóa link.', 'Các gói trả phí của TinyURL cho sửa và xóa link.'],
+    ['Cần tạo link hàng loạt.', 'Gói Bulk của TinyURL dành cho nhu cầu tạo nhiều link.'],
+    ['Muốn dùng dịch vụ lâu năm.', 'TinyURL rút gọn link từ năm 2002.'],
+  ],
+  stepsTitle: 'Cách chuyển sang Linki',
+  steps: [
+    'Mở linki.ing và dán link dài bạn từng rút gọn bằng TinyURL.',
+    'Gõ tên bạn muốn phía sau linki.ing/ (không bắt buộc) rồi bấm Tạo link.',
+    'Chia sẻ link mới. Số click hiện trong mục Your links trên cùng trình duyệt.',
+  ],
+  cookie:
+    'Danh sách link nằm trong trình duyệt này và được giữ miễn là còn cookie; cookie tự gia hạn mỗi lần bạn truy cập.',
+  seeAlso: 'Xem thêm: <a href="/vi/vs/bitly">Linki và Bitly</a>',
+  cta: 'Tạo link ngắn →',
+  ctaHref: '/vi',
+};
+
+async function vsTinyurlPage(request, env, url, vi) {
+  const t = vi ? VS_TINYURL_VI : VS_TINYURL_EN;
+  const body = `<section class="doc">
+      <h1>${markup(t.h1)}</h1>
+      <p><strong>${markup(t.shortLabel)}</strong> ${markup(t.short)}</p>
+      ${vsTable(t.columns, t.rows)}
+      <p>${markup(t.note)}</p>
+      <h2>${markup(t.linkiTitle)}</h2>
+      <ul>${vsItems(t.linki)}</ul>
+      <h2>${markup(t.otherTitle)}</h2>
+      <ul>${vsItems(t.other)}</ul>
+      <h2>${markup(t.stepsTitle)}</h2>
+      <ol>${t.steps.map((step) => `<li>${markup(step)}</li>`).join('')}</ol>
+      <p>${markup(t.cookie)}</p>
+      <p>${t.seeAlso}</p>
+      <p><a href="${t.ctaHref}">${markup(t.cta)}</a></p>
+    </section>`;
+  return page(t.h1, body, {
+    url,
+    request,
+    env,
+    owner: getOwner(request),
+    review: await reviewOn(request, env),
+    jsonLd: [vsTinyurlWebPage(url.origin, vi)],
   });
 }
 
@@ -2863,6 +3028,17 @@ const SEO = {
     locale: 'vi_VN',
     lang: 'vi',
   },
+  '/vs/tinyurl': {
+    description: `${EN_LINE}. How Linki compares with TinyURL Free and TinyURL Pro.`,
+    hreflang: ['/vs/tinyurl', '/vi/vs/tinyurl'],
+    locale: 'en_US',
+  },
+  '/vi/vs/tinyurl': {
+    description: `${VI_LINE}. So sánh Linki với TinyURL Free và TinyURL Pro.`,
+    hreflang: ['/vs/tinyurl', '/vi/vs/tinyurl'],
+    locale: 'vi_VN',
+    lang: 'vi',
+  },
   '/privacy': {
     description:
       'What Linki stores when you create or click a short link: no account, no email, no raw IP addresses.',
@@ -2955,18 +3131,32 @@ function contentSecurityPolicy(nonce, formAction = '') {
 }
 
 // Pages that exist in both languages: the footer links to the other one.
-const LANG_PAIRS = { '/': '/vi', '/safety': '/vi/safety', '/report': '/vi/report', '/vs/bitly': '/vi/vs/bitly' };
+const LANG_PAIRS = {
+  '/': '/vi',
+  '/safety': '/vi/safety',
+  '/report': '/vi/report',
+  '/vs/bitly': '/vi/vs/bitly',
+  '/vs/tinyurl': '/vi/vs/tinyurl',
+};
 const LANG_PAIRS_VI = Object.fromEntries(Object.entries(LANG_PAIRS).map(([en, vi]) => [vi, en]));
 
 function siteFooter(path, lang = 'en') {
   if (lang === 'vi') {
     let links =
       '<a href="/docs/mcp">Kết nối agent</a><a href="/privacy">Quyền riêng tư</a><a href="/terms">Terms</a><a href="/support">Hỗ trợ</a><a href="/vi/safety">An toàn</a><a href="/vi/report">Báo cáo link</a><a href="/vi/vs/bitly">So sánh với Bitly</a>';
+    // Home stays unchanged. Comparison pages and nothing else get the TinyURL link.
+    if (path === '/vi/vs/bitly' || path === '/vi/vs/tinyurl') {
+      links += '<a href="/vi/vs/tinyurl">So sánh với TinyURL</a>';
+    }
     if (LANG_PAIRS_VI[path]) links += `<a href="${LANG_PAIRS_VI[path]}">English</a>`;
     return `<footer class="sitefoot">${links}</footer>`;
   }
   let links =
     '<a href="/docs/mcp">Connect an agent</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a><a href="/safety">Safety</a><a href="/report">Report a link</a><a href="/vs/bitly">Linki vs Bitly</a>';
+  // Home stays unchanged. /faq and the comparison pages get the TinyURL link.
+  if (path === '/faq' || path === '/vs/bitly' || path === '/vs/tinyurl') {
+    links += '<a href="/vs/tinyurl">Linki vs TinyURL</a>';
+  }
   if (path === '/') links += '<a href="/faq">FAQ</a>';
   if (LANG_PAIRS[path]) links += `<a href="${LANG_PAIRS[path]}">Tiếng Việt</a>`;
   return `<footer class="sitefoot">${links}</footer>`;
@@ -4425,6 +4615,21 @@ function vsBitlyWebPage(origin, vi) {
     name: vi ? `Linki và Bitly — ${SITE_NAME}` : `Linki vs Bitly — ${SITE_NAME}`,
     inLanguage: vi ? 'vi' : 'en',
     dateModified: '2026-12-12',
+    about: { '@id': `${origin}/#linki` },
+    isPartOf: { '@id': `${origin}/#website` },
+  };
+}
+
+function vsTinyurlWebPage(origin, vi) {
+  const path = vi ? '/vi/vs/tinyurl' : '/vs/tinyurl';
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${origin}${path}#page`,
+    url: `${origin}${path}`,
+    name: vi ? `Linki và TinyURL — ${SITE_NAME}` : `Linki vs TinyURL — ${SITE_NAME}`,
+    inLanguage: vi ? 'vi' : 'en',
+    dateModified: '2026-12-25',
     about: { '@id': `${origin}/#linki` },
     isPartOf: { '@id': `${origin}/#website` },
   };

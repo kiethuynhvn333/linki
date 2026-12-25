@@ -473,6 +473,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /vs/bitly?',
       'Allow: /vi/vs/bitly$',
       'Allow: /vi/vs/bitly?',
+      'Allow: /vs/tinyurl$',
+      'Allow: /vs/tinyurl?',
+      'Allow: /vi/vs/tinyurl$',
+      'Allow: /vi/vs/tinyurl?',
       'Allow: /llms.txt$',
       'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
       'Allow: /sitemap.xml$',
@@ -519,6 +523,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /vs/bitly?',
       'Allow: /vi/vs/bitly$',
       'Allow: /vi/vs/bitly?',
+      'Allow: /vs/tinyurl$',
+      'Allow: /vs/tinyurl?',
+      'Allow: /vi/vs/tinyurl$',
+      'Allow: /vi/vs/tinyurl?',
       'Allow: /llms.txt$',
       'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
       'Allow: /sitemap.xml$',
@@ -585,6 +593,8 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
   }
   assert.equal(robots.includes('/vs/bitly'), true);
   assert.equal(robots.includes('/vi/vs/bitly'), true);
+  assert.equal(robots.includes('/vs/tinyurl'), true);
+  assert.equal(robots.includes('/vi/vs/tinyurl'), true);
   assert.equal(robots.includes('Sitemap: https://linki.ing/sitemap.xml'), true);
 
   const cases = [
@@ -611,6 +621,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['GPTBot', '/vs/bitly', true],
     ['GPTBot', '/vs/bitly?x=1', true],
     ['GPTBot', '/vi/vs/bitly', true],
+    ['GPTBot', '/vs/tinyurl', true],
+    ['GPTBot', '/vs/tinyurl?x=1', true],
+    ['GPTBot', '/vi/vs/tinyurl', true],
+    ['GPTBot', '/vi/vs/tinyurl?x=1', true],
     ['*', '/vi', true],
     ['*', '/faq', true],
     ['*', '/faq?x=1', true],
@@ -620,6 +634,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['*', '/vs/bitly?x=1', true],
     ['*', '/vi/vs/bitly', true],
     ['*', '/vi/vs/bitly?x=1', true],
+    ['*', '/vs/tinyurl', true],
+    ['*', '/vs/tinyurl?x=1', true],
+    ['*', '/vi/vs/tinyurl', true],
+    ['*', '/vi/vs/tinyurl?x=1', true],
     ['Bingbot', '/vi', true],
     ['ClaudeBot', '/some-slug', false],
     ['meta-externalagent', '/r2-vn', false],
@@ -851,6 +869,8 @@ test('http becomes https, and a trailing slash is removed, before routing', asyn
     ['/docs/mcp/', '/docs/mcp'],
     ['/vs/bitly/', '/vs/bitly'],
     ['/vi/vs/bitly/', '/vi/vs/bitly'],
+    ['/vs/tinyurl/', '/vs/tinyurl'],
+    ['/vi/vs/tinyurl/', '/vi/vs/tinyurl'],
   ];
   for (const [path, location] of slashed) {
     const res = await request(path);
@@ -1110,7 +1130,7 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
   assert.match(text, /Tiếng Việt: Linki \(linki\.ing\) – rút gọn link miễn phí, không cần đăng ký\./);
   assert.match(text, /Open source \(MIT\): https:\/\/github.com\/kiethuynhvn333\/linki/);
   assert.match(text, /https:\/\/linki\.ing\/faq/);
-  assert.match(text, /- \[Linki vs Bitly\]\(https:\/\/linki\.ing\/vs\/bitly\): how Linki compares with Bitly Free and Bitly Core\n- \[Linki và Bitly\]\(https:\/\/linki\.ing\/vi\/vs\/bitly\): so sánh Linki với Bitly Free và Bitly Core/);
+  assert.match(text, /- \[Linki vs Bitly\]\(https:\/\/linki\.ing\/vs\/bitly\): how Linki compares with Bitly Free and Bitly Core\n- \[Linki và Bitly\]\(https:\/\/linki\.ing\/vi\/vs\/bitly\): so sánh Linki với Bitly Free và Bitly Core\n- \[Linki vs TinyURL\]\(https:\/\/linki\.ing\/vs\/tinyurl\): how Linki compares with TinyURL Free and TinyURL Pro\n- \[Linki và TinyURL\]\(https:\/\/linki\.ing\/vi\/vs\/tinyurl\): so sánh Linki với TinyURL Free và TinyURL Pro/);
   assert.match(text, /renews on every visit/);
   assert.match(text, /Short links never expire/);
 
@@ -1131,10 +1151,13 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
     'https://linki.ing/vi/safety',
     'https://linki.ing/vs/bitly',
     'https://linki.ing/vi/vs/bitly',
+    'https://linki.ing/vs/tinyurl',
+    'https://linki.ing/vi/vs/tinyurl',
   ]);
   assert.equal((xml.match(/<url>/g) || []).length, locs.length);
-  assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 18);
+  assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 24);
   assert.match(xml, /hreflang="x-default" href="https:\/\/linki\.ing\/vs\/bitly"/);
+  assert.match(xml, /hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"/);
   assert.match(text, /https:\/\/linki\.ing\/safety/);
   const lastmod = Object.fromEntries(
     [...xml.matchAll(/<loc>(.*?)<\/loc><lastmod>(.*?)<\/lastmod>/g)].map((m) => [m[1], m[2]])
@@ -1144,6 +1167,8 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
   assert.equal(lastmod['https://linki.ing/faq'], '2026-12-14');
   assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-12');
   assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/vs/tinyurl'], '2026-12-25');
+  assert.equal(lastmod['https://linki.ing/vi/vs/tinyurl'], '2026-12-25');
   assert.equal(lastmod['https://linki.ing/terms'], '2026-12-08');
   assert.equal(xml.includes('llms.txt'), false);
   assert.match(text, /- \[Terms\]\(https:\/\/linki\.ing\/terms\): how you can use Linki/);
@@ -1246,6 +1271,8 @@ test('the new FAQ answers, comparison JSON-LD, llms.txt lines and sitemap dates'
   assert.equal(lastmod['https://linki.ing/vi'], '2026-12-14');
   assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-12');
   assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-12');
+  assert.equal(lastmod['https://linki.ing/vs/tinyurl'], '2026-12-25');
+  assert.equal(lastmod['https://linki.ing/vi/vs/tinyurl'], '2026-12-25');
   assert.equal(lastmod['https://linki.ing/'], '2026-12-07');
   assert.equal(xml.includes('/llms.txt'), false);
 });
@@ -1330,6 +1357,197 @@ test('the Linki vs Bitly pages are indexable in both languages', async () => {
   assert.match(viHome, /<a href="\/vi\/vs\/bitly">So sánh với Bitly<\/a>/);
 });
 
+test('the Linki vs TinyURL pages are indexable in both languages', async () => {
+  const en = await request('/vs/tinyurl');
+  assert.equal(en.status, 200);
+  const enHtml = await en.text();
+  assert.match(enHtml, /<html lang="en">/);
+  assert.match(enHtml, /<main class="panel"><section class="doc">/);
+  assert.match(enHtml, /<h1>Linki vs TinyURL<\/h1>/);
+  assert.match(enHtml, /<title>Linki vs TinyURL — Linki<\/title>/);
+  assert.match(
+    enHtml,
+    /<meta name="description" content="Linki \(linki\.ing\) – free link shortener, no sign-up\. How Linki compares with TinyURL Free and TinyURL Pro\.">/
+  );
+  assert.match(enHtml, /<link rel="canonical" href="https:\/\/linki\.test\/vs\/tinyurl">/);
+  assert.match(enHtml, /<link rel="alternate" hreflang="en" href="https:\/\/linki\.test\/vs\/tinyurl">/);
+  assert.match(enHtml, /<link rel="alternate" hreflang="vi" href="https:\/\/linki\.test\/vi\/vs\/tinyurl">/);
+  assert.match(enHtml, /<link rel="alternate" hreflang="x-default" href="https:\/\/linki\.test\/vs\/tinyurl">/);
+  assert.match(enHtml, /property="og:type" content="website"/);
+  assert.match(enHtml, /property="og:site_name" content="Linki \(linki\.ing\)"/);
+  assert.match(enHtml, /property="og:locale" content="en_US"/);
+  assert.match(enHtml, /property="og:title" content="Linki vs TinyURL — Linki"/);
+  assert.match(
+    enHtml,
+    /property="og:description" content="Linki \(linki\.ing\) – free link shortener, no sign-up\. How Linki compares with TinyURL Free and TinyURL Pro\."/
+  );
+  assert.match(enHtml, /property="og:url" content="https:\/\/linki\.test\/vs\/tinyurl"/);
+  assert.match(enHtml, /property="og:image" content="https:\/\/linki\.test\/og\.png"/);
+  assert.match(enHtml, /property="og:image:width" content="1200"/);
+  assert.match(enHtml, /property="og:image:height" content="630"/);
+  assert.match(enHtml, /property="og:image:type" content="image\/png"/);
+  assert.match(enHtml, /name="twitter:card" content="summary_large_image"/);
+  assert.match(enHtml, /name="twitter:title" content="Linki vs TinyURL — Linki"/);
+  assert.match(
+    enHtml,
+    /name="twitter:description" content="Linki \(linki\.ing\) – free link shortener, no sign-up\. How Linki compares with TinyURL Free and TinyURL Pro\."/
+  );
+  assert.match(enHtml, /name="twitter:image" content="https:\/\/linki\.test\/og\.png"/);
+  assert.doesNotMatch(enHtml, /name="robots"/);
+  assert.equal(enHtml.includes('FAQPage'), false);
+  assert.equal(enHtml.includes('BreadcrumbList'), false);
+  const enLd = ldBlocks(enHtml);
+  assert.deepEqual(enLd.map((block) => block['@type']), ['WebPage']);
+  assert.equal(enLd[0]['@context'], 'https://schema.org');
+  assert.equal(enLd[0]['@id'], 'https://linki.test/vs/tinyurl#page');
+  assert.equal(enLd[0].url, 'https://linki.test/vs/tinyurl');
+  assert.equal(enLd[0].name, 'Linki vs TinyURL — Linki (linki.ing)');
+  assert.equal(enLd[0].inLanguage, 'en');
+  assert.equal(enLd[0].dateModified, '2026-12-25');
+  assert.equal(enLd[0].about['@id'], 'https://linki.test/#linki');
+  assert.equal(enLd[0].isPartOf['@id'], 'https://linki.test/#website');
+  assert.match(enHtml, /<strong>Short answer:<\/strong> Linki and TinyURL both let you make a short link without an account\./);
+  assert.match(enHtml, /TinyURL's Free plan doesn't include click tracking or an analytics dashboard/);
+  assert.match(enHtml, /<th>TinyURL Free<\/th><th>TinyURL Pro<\/th>/);
+  assert.match(enHtml, /<th scope="row">Account needed to make a link<\/th><td>No<\/td><td>No<\/td><td>Yes \(paid account\)<\/td>/);
+  assert.match(enHtml, /\$9\/month, billed yearly \(\$108\); \$11\/month billed monthly/);
+  assert.match(enHtml, /Unlimited tracked clicks, 2 years of history/);
+  assert.match(enHtml, /Yes \(at least 5 characters\)/);
+  assert.match(enHtml, /Only links made with TinyURL's old API show one/);
+  assert.match(enHtml, /<th scope="row">Branded domains<\/th><td>No<\/td><td>No \(paid plans\)<\/td><td>3<\/td>/);
+  assert.match(enHtml, /checked 25 December 2026/);
+  assert.match(enHtml, /<h2>When Linki is the better pick<\/h2>/);
+  assert.match(enHtml, /<h2>When TinyURL is the better pick<\/h2>/);
+  assert.match(enHtml, /<strong>You need your own branded domain<\/strong>, like go\.yourbrand\.com\./);
+  assert.match(enHtml, /TinyURL has shortened links since 2002\./);
+  assert.match(enHtml, /Open linki\.ing and paste the long link you used with TinyURL\./);
+  assert.match(enHtml, /See also: <a href="\/vs\/bitly">Linki vs Bitly<\/a> · <a href="\/faq">FAQ<\/a>/);
+  assert.match(enHtml, /<a href="\/">Make a short link →<\/a>/);
+  assert.match(
+    enHtml,
+    /<footer class="sitefoot"><a href="\/docs\/mcp">Connect an agent<\/a><a href="\/privacy">Privacy<\/a><a href="\/terms">Terms<\/a><a href="\/support">Support<\/a><a href="\/safety">Safety<\/a><a href="\/report">Report a link<\/a><a href="\/vs\/bitly">Linki vs Bitly<\/a><a href="\/vs\/tinyurl">Linki vs TinyURL<\/a><a href="\/vi\/vs\/tinyurl">Tiếng Việt<\/a><\/footer>/
+  );
+
+  const vi = await request('/vi/vs/tinyurl');
+  assert.equal(vi.status, 200);
+  const viHtml = await vi.text();
+  assert.match(viHtml, /<html lang="vi">/);
+  assert.match(viHtml, /<main class="panel"><section class="doc">/);
+  assert.match(viHtml, /<h1>Linki và TinyURL<\/h1>/);
+  assert.match(viHtml, /<title>Linki và TinyURL — Linki<\/title>/);
+  assert.match(
+    viHtml,
+    /<meta name="description" content="Linki \(linki\.ing\) – rút gọn link miễn phí, không cần đăng ký\. So sánh Linki với TinyURL Free và TinyURL Pro\.">/
+  );
+  assert.match(viHtml, /<link rel="canonical" href="https:\/\/linki\.test\/vi\/vs\/tinyurl">/);
+  assert.match(viHtml, /hreflang="en" href="https:\/\/linki\.test\/vs\/tinyurl"/);
+  assert.match(viHtml, /hreflang="vi" href="https:\/\/linki\.test\/vi\/vs\/tinyurl"/);
+  assert.match(viHtml, /hreflang="x-default" href="https:\/\/linki\.test\/vs\/tinyurl"/);
+  assert.match(viHtml, /property="og:locale" content="vi_VN"/);
+  assert.match(viHtml, /property="og:title" content="Linki và TinyURL — Linki"/);
+  assert.match(
+    viHtml,
+    /property="og:description" content="Linki \(linki\.ing\) – rút gọn link miễn phí, không cần đăng ký\. So sánh Linki với TinyURL Free và TinyURL Pro\."/
+  );
+  assert.match(viHtml, /property="og:url" content="https:\/\/linki\.test\/vi\/vs\/tinyurl"/);
+  assert.match(viHtml, /property="og:site_name" content="Linki \(linki\.ing\)"/);
+  assert.match(viHtml, /name="twitter:card" content="summary_large_image"/);
+  assert.match(viHtml, /name="twitter:title" content="Linki và TinyURL — Linki"/);
+  assert.match(viHtml, /name="twitter:image" content="https:\/\/linki\.test\/og\.png"/);
+  assert.doesNotMatch(viHtml, /name="robots"/);
+  assert.equal(viHtml.includes('FAQPage'), false);
+  const viLd = ldBlocks(viHtml);
+  assert.deepEqual(viLd.map((block) => block['@type']), ['WebPage']);
+  assert.equal(viLd[0]['@id'], 'https://linki.test/vi/vs/tinyurl#page');
+  assert.equal(viLd[0].url, 'https://linki.test/vi/vs/tinyurl');
+  assert.equal(viLd[0].name, 'Linki và TinyURL — Linki (linki.ing)');
+  assert.equal(viLd[0].inLanguage, 'vi');
+  assert.equal(viLd[0].dateModified, '2026-12-25');
+  assert.equal(viLd[0].about['@id'], 'https://linki.test/#linki');
+  assert.equal(viLd[0].isPartOf['@id'], 'https://linki.test/#website');
+  assert.match(viHtml, /<strong>Trả lời ngắn:<\/strong> Cả Linki và TinyURL đều cho tạo link ngắn mà không cần tài khoản\./);
+  assert.match(viHtml, /Gói Free của TinyURL không có theo dõi click hay bảng thống kê/);
+  assert.match(viHtml, /<th scope="row">Cần tài khoản để tạo link<\/th><td>Không<\/td><td>Không<\/td><td>Có \(tài khoản trả phí\)<\/td>/);
+  assert.match(viHtml, /9 USD\/tháng, thanh toán theo năm \(108 USD\); 11 USD\/tháng nếu thanh toán theo tháng/);
+  assert.match(viHtml, /kiểm tra ngày 25\/12\/2026/);
+  assert.match(viHtml, /<h2>Khi nào nên chọn Linki<\/h2>/);
+  assert.match(viHtml, /<h2>Khi nào nên chọn TinyURL<\/h2>/);
+  assert.match(viHtml, /<strong>Cần tên miền thương hiệu riêng<\/strong>, ví dụ go\.thuonghieu\.vn\./);
+  assert.match(viHtml, /TinyURL rút gọn link từ năm 2002\./);
+  assert.match(viHtml, /Xem thêm: <a href="\/vi\/vs\/bitly">Linki và Bitly<\/a>/);
+  assert.match(viHtml, /<a href="\/vi">Tạo link ngắn →<\/a>/);
+  assert.match(
+    viHtml,
+    /<footer class="sitefoot"><a href="\/docs\/mcp">Kết nối agent<\/a><a href="\/privacy">Quyền riêng tư<\/a><a href="\/terms">Terms<\/a><a href="\/support">Hỗ trợ<\/a><a href="\/vi\/safety">An toàn<\/a><a href="\/vi\/report">Báo cáo link<\/a><a href="\/vi\/vs\/bitly">So sánh với Bitly<\/a><a href="\/vi\/vs\/tinyurl">So sánh với TinyURL<\/a><a href="\/vs\/tinyurl">English<\/a><\/footer>/
+  );
+
+  const queried = await (await request('/vs/tinyurl?x=1')).text();
+  assert.match(queried, /name="robots" content="noindex"/);
+  assert.match(queried, /<link rel="canonical" href="https:\/\/linki\.test\/vs\/tinyurl">/);
+
+  const robots = await (await request('/robots.txt')).text();
+  for (const line of [
+    'Allow: /vs/tinyurl$',
+    'Allow: /vs/tinyurl?',
+    'Allow: /vi/vs/tinyurl$',
+    'Allow: /vi/vs/tinyurl?',
+  ]) {
+    assert.equal(robots.split(line).length - 1, 2, line);
+  }
+  assert.equal(robotsAllows(robots, '*', '/vs/tinyurl'), true);
+  assert.equal(robotsAllows(robots, '*', '/vs/tinyurl?x=1'), true);
+  assert.equal(robotsAllows(robots, '*', '/vi/vs/tinyurl'), true);
+  assert.equal(robotsAllows(robots, '*', '/vi/vs/tinyurl?x=1'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/vs/tinyurl'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/vs/tinyurl?x=1'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/vi/vs/tinyurl'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/vi/vs/tinyurl?x=1'), true);
+
+  const xml = await (await request('/sitemap.xml')).text();
+  assert.match(
+    xml,
+    /<url><loc>https:\/\/linki\.ing\/vs\/tinyurl<\/loc><lastmod>2026-12-25<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"\/><\/url>/
+  );
+  assert.match(
+    xml,
+    /<url><loc>https:\/\/linki\.ing\/vi\/vs\/tinyurl<\/loc><lastmod>2026-12-25<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"\/><\/url>/
+  );
+
+  const llms = await (await request('/llms.txt')).text();
+  const pages = llms.slice(llms.indexOf('## Pages'));
+  assert.match(pages, /- \[Linki vs TinyURL\]\(https:\/\/linki\.ing\/vs\/tinyurl\): how Linki compares with TinyURL Free and TinyURL Pro/);
+  assert.match(pages, /- \[Linki và TinyURL\]\(https:\/\/linki\.ing\/vi\/vs\/tinyurl\): so sánh Linki với TinyURL Free và TinyURL Pro/);
+  assert.ok(pages.indexOf('Linki và Bitly') < pages.indexOf('Linki vs TinyURL'));
+  assert.ok(pages.indexOf('Linki vs TinyURL') < pages.indexOf('Linki và TinyURL'));
+  assert.ok(pages.indexOf('Linki và TinyURL') < pages.indexOf('Trang chủ (Tiếng Việt)'));
+
+  const bitly = await (await request('/vs/bitly')).text();
+  assert.match(
+    bitly,
+    /<footer class="sitefoot">.*<a href="\/vs\/bitly">Linki vs Bitly<\/a><a href="\/vs\/tinyurl">Linki vs TinyURL<\/a><a href="\/vi\/vs\/bitly">Tiếng Việt<\/a><\/footer>/
+  );
+  const viBitly = await (await request('/vi/vs/bitly')).text();
+  assert.match(
+    viBitly,
+    /<footer class="sitefoot">.*<a href="\/vi\/vs\/bitly">So sánh với Bitly<\/a><a href="\/vi\/vs\/tinyurl">So sánh với TinyURL<\/a><a href="\/vs\/bitly">English<\/a><\/footer>/
+  );
+
+  const faq = await (await request('/faq')).text();
+  assert.match(
+    faq,
+    /Is there a free Bitly alternative without sign-up\?<\/h2><p>Yes\. Linki makes short links without an account or email\.[\s\S]*?<\/p><p><a href="\/vs\/bitly">Linki vs Bitly<\/a><\/p><p>Comparing with TinyURL\? <a href="\/vs\/tinyurl">Linki vs TinyURL<\/a><\/p>/
+  );
+  assert.match(faq, /<footer class="sitefoot">.*<a href="\/vs\/tinyurl">Linki vs TinyURL<\/a><\/footer>/);
+  assert.equal((faq.match(/<a href="\/vs\/tinyurl">Linki vs TinyURL<\/a>/g) || []).length, 2);
+
+  const home = await (await request('/')).text();
+  assert.equal(home.includes('/vs/tinyurl'), false);
+  assert.equal(home.includes('/vi/vs/tinyurl'), false);
+  const viHome = await (await request('/vi')).text();
+  assert.equal(viHome.includes('/vs/tinyurl'), false);
+  assert.equal(viHome.includes('/vi/vs/tinyurl'), false);
+});
+
 test('the domain stays in hidden name signals and leaves the tab title', async () => {
   const enLine = 'Linki (linki.ing) – free link shortener, no sign-up';
   const viLine = 'Linki (linki.ing) – rút gọn link miễn phí, không cần đăng ký';
@@ -1345,6 +1563,8 @@ test('the domain stays in hidden name signals and leaves the tab title', async (
     ['/vi/safety', 'Cách Linki giữ link an toàn — Linki', 'Cách Linki giữ link rút gọn an toàn'],
     ['/vs/bitly', 'Linki vs Bitly — Linki', `${enLine}. How Linki compares with Bitly Free and Bitly Core.`],
     ['/vi/vs/bitly', 'Linki và Bitly — Linki', `${viLine}. So sánh Linki với Bitly Free và Bitly Core.`],
+    ['/vs/tinyurl', 'Linki vs TinyURL — Linki', `${enLine}. How Linki compares with TinyURL Free and TinyURL Pro.`],
+    ['/vi/vs/tinyurl', 'Linki và TinyURL — Linki', `${viLine}. So sánh Linki với TinyURL Free và TinyURL Pro.`],
   ];
   for (const [path, title, description] of pages) {
     const html = await (await request(path)).text();
@@ -1426,6 +1646,10 @@ test('a page route wins over a short name, and reserved names cannot be claimed'
     assert.equal(compared.status, 200);
     assert.equal(compared.headers.get('Location'), null);
     assert.match(await compared.text(), /<h1>Linki vs Bitly<\/h1>/);
+    const tiny = await request('/vs/tinyurl');
+    assert.equal(tiny.status, 200);
+    assert.equal(tiny.headers.get('Location'), null);
+    assert.match(await tiny.text(), /<h1>Linki vs TinyURL<\/h1>/);
   } finally {
     await db.prepare('DELETE FROM links WHERE code = ?').bind('vi').run();
   }
