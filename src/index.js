@@ -196,6 +196,10 @@ const ROBOTS_TXT = [
   'Allow: /vs/tinyurl?',
   'Allow: /vi/vs/tinyurl$',
   'Allow: /vi/vs/tinyurl?',
+  'Allow: /how-to/shorten-link$',
+  'Allow: /how-to/shorten-link?',
+  'Allow: /vi/how-to/rut-gon-link$',
+  'Allow: /vi/how-to/rut-gon-link?',
   'Allow: /llms.txt$',
   'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
   'Allow: /sitemap.xml$',
@@ -246,6 +250,10 @@ const ROBOTS_TXT = [
   'Allow: /vs/tinyurl?',
   'Allow: /vi/vs/tinyurl$',
   'Allow: /vi/vs/tinyurl?',
+  'Allow: /how-to/shorten-link$',
+  'Allow: /how-to/shorten-link?',
+  'Allow: /vi/how-to/rut-gon-link$',
+  'Allow: /vi/how-to/rut-gon-link?',
   'Allow: /llms.txt$',
   'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
   'Allow: /sitemap.xml$',
@@ -338,6 +346,8 @@ Key facts:
 - [Linki và Bitly](https://linki.ing/vi/vs/bitly): so sánh Linki với Bitly Free và Bitly Core
 - [Linki vs TinyURL](https://linki.ing/vs/tinyurl): how Linki compares with TinyURL Free and TinyURL Pro
 - [Linki và TinyURL](https://linki.ing/vi/vs/tinyurl): so sánh Linki với TinyURL Free và TinyURL Pro
+- [How to shorten a link](https://linki.ing/how-to/shorten-link): step-by-step guide to making a short link, choosing a name, viewing clicks and getting a QR code
+- [Cách rút gọn link](https://linki.ing/vi/how-to/rut-gon-link): hướng dẫn từng bước tạo link ngắn, tự đặt tên, xem lượt click và lấy mã QR
 - [Trang chủ (Tiếng Việt)](https://linki.ing/vi): rút gọn link, câu hỏi thường gặp
 - [Connect an agent](https://linki.ing/docs/mcp): Claude, ChatGPT, Cursor setup and MCP tools
 - [Privacy](https://linki.ing/privacy): what is stored
@@ -358,7 +368,7 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/"/></url>
-  <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://linki.ing/faq</loc><lastmod>2026-12-30</lastmod></url>
   <url><loc>https://linki.ing/docs/mcp</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/privacy</loc><lastmod>2026-11-25</lastmod></url>
   <url><loc>https://linki.ing/terms</loc><lastmod>2026-12-08</lastmod></url>
@@ -371,22 +381,30 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/safety"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/safety"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/safety"/></url>
-  <url><loc>https://linki.ing/vs/bitly</loc><lastmod>2026-12-12</lastmod>
+  <url><loc>https://linki.ing/vs/bitly</loc><lastmod>2026-12-30</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/bitly"/></url>
-  <url><loc>https://linki.ing/vi/vs/bitly</loc><lastmod>2026-12-12</lastmod>
+  <url><loc>https://linki.ing/vi/vs/bitly</loc><lastmod>2026-12-30</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/bitly"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/bitly"/></url>
-  <url><loc>https://linki.ing/vs/tinyurl</loc><lastmod>2026-12-25</lastmod>
+  <url><loc>https://linki.ing/vs/tinyurl</loc><lastmod>2026-12-30</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/tinyurl"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/tinyurl"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/tinyurl"/></url>
-  <url><loc>https://linki.ing/vi/vs/tinyurl</loc><lastmod>2026-12-25</lastmod>
+  <url><loc>https://linki.ing/vi/vs/tinyurl</loc><lastmod>2026-12-30</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/vs/tinyurl"/>
     <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/vs/tinyurl"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/vs/tinyurl"/></url>
+  <url><loc>https://linki.ing/how-to/shorten-link</loc><lastmod>2026-12-30</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/how-to/shorten-link"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/how-to/rut-gon-link"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/how-to/shorten-link"/></url>
+  <url><loc>https://linki.ing/vi/how-to/rut-gon-link</loc><lastmod>2026-12-30</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://linki.ing/how-to/shorten-link"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://linki.ing/vi/how-to/rut-gon-link"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://linki.ing/how-to/shorten-link"/></url>
 </urlset>
 `;
 
@@ -435,6 +453,9 @@ const worker = {
       }
       if ((path === '/vs/tinyurl' || path === '/vi/vs/tinyurl') && method === 'GET') {
         return vsTinyurlPage(request, env, url, path === '/vi/vs/tinyurl');
+      }
+      if ((path === '/how-to/shorten-link' || path === '/vi/how-to/rut-gon-link') && method === 'GET') {
+        return shortenHowToPage(request, env, url, path === '/vi/how-to/rut-gon-link');
       }
       if ((path === '/safety' || path === '/vi/safety') && method === 'GET') return safetyPage(request, env, url, path === '/vi/safety');
       if (path === '/report' || path === '/vi/report') {
@@ -1720,7 +1741,7 @@ async function homePage(request, env, url, state = {}, vi = false) {
     // The shared panel grows to fill the window. On the home page that paints
     // a blank white block under the feature cards, so this page stays content height.
     mainClass: 'panel home',
-    jsonLd: vi ? [linkiGraph(url.origin), faqLd('vi', FAQ_VI)] : [linkiGraph(url.origin)],
+    jsonLd: vi ? [linkiGraph(url.origin, true), faqLd('vi', FAQ_VI)] : [linkiGraph(url.origin)],
   });
 }
 
@@ -1757,12 +1778,13 @@ function faqRows(items, heading, vi) {
     : '<p><a href="/vs/bitly">Linki vs Bitly</a></p>';
   // /faq only. /vi keeps the Vietnamese FAQ body unchanged.
   const tiny = vi ? '' : '<p>Comparing with TinyURL? <a href="/vs/tinyurl">Linki vs TinyURL</a></p>';
+  const howTo = vi ? '' : '<p>New to Linki? <a href="/how-to/shorten-link">How to shorten a link, step by step</a></p>';
   const safetyUrl = vi ? 'https://linki.ing/vi/safety' : 'https://linki.ing/safety';
   const safetyHref = vi ? '/vi/safety' : '/safety';
   return items
     .map(([q, a], i) => {
       const answer = markup(a).replaceAll(safetyUrl, `<a href="${safetyHref}">${safetyUrl}</a>`);
-      return `<${heading}>${markup(q)}</${heading}><p>${answer}</p>${i === 1 || i === 4 ? more : ''}${i === 1 ? tiny : ''}`;
+      return `<${heading}>${markup(q)}</${heading}><p>${answer}</p>${i === 1 || i === 4 ? more : ''}${i === 1 ? tiny : ''}${i === 0 ? howTo : ''}`;
     })
     .join('');
 }
@@ -1913,6 +1935,7 @@ async function vsBitlyPage(request, env, url, vi) {
       <h2>${markup(t.stepsTitle)}</h2>
       <ol>${t.steps.map((step) => `<li>${markup(step)}</li>`).join('')}</ol>
       <p>${markup(t.cookie)}</p>
+      <p><a href="${vi ? '/vi/how-to/rut-gon-link' : '/how-to/shorten-link'}">${vi ? 'Xem hướng dẫn rút gọn link từng bước' : 'How to shorten a link, step by step'}</a></p>
       <p><a href="${t.ctaHref}">${markup(t.cta)}</a></p>
     </section>`;
   return page(t.h1, body, {
@@ -2055,6 +2078,7 @@ async function vsTinyurlPage(request, env, url, vi) {
       <ol>${t.steps.map((step) => `<li>${markup(step)}</li>`).join('')}</ol>
       <p>${markup(t.cookie)}</p>
       <p>${t.seeAlso}</p>
+      <p><a href="${vi ? '/vi/how-to/rut-gon-link' : '/how-to/shorten-link'}">${vi ? 'Xem hướng dẫn rút gọn link từng bước' : 'How to shorten a link, step by step'}</a></p>
       <p><a href="${t.ctaHref}">${markup(t.cta)}</a></p>
     </section>`;
   return page(t.h1, body, {
@@ -2064,6 +2088,227 @@ async function vsTinyurlPage(request, env, url, vi) {
     owner: getOwner(request),
     review: await reviewOn(request, env),
     jsonLd: [vsTinyurlWebPage(url.origin, vi)],
+  });
+}
+
+// Step-by-step guide. Visible steps and HowTo JSON-LD come from the same copy.
+// Markdown links and bold become HTML; JSON-LD keeps the plain sentence.
+const HOWTO_DATE = '2026-12-30';
+const SHORTEN_HOWTO_EN = {
+  h1: 'How to shorten a link for free',
+  description:
+    'Shorten a link for free with Linki, no sign-up. Pick a custom name, see daily clicks and unique visitors, get a QR code, and check where a short link goes.',
+  shortLabel: 'Short answer:',
+  short:
+    "To shorten a link for free, open Linki at linki.ing, paste your URL and press Create link. You don't need an account or an email, and there's no paid plan. Copy the short link to share it, then use the same browser to see daily clicks and daily unique visitors.",
+  stepsTitle: 'Steps',
+  steps: [
+    [
+      'step-create',
+      'Make a short link',
+      'Open [linki.ing](/) and paste the address into **Destination URL**. Use the original address, not another short-link service. Choose a custom name if you want one (step 2), then press **Create link**.',
+    ],
+    [
+      'step-name',
+      'Choose a custom name (optional)',
+      'Before creating the link, type what you want after linki.ing/, for example launch for linki.ing/launch. Use letters, numbers, hyphens and underscores. Custom names are free. You can rename the link later unless it already has more than 1,000 clicks; the old name forwards to the new one.',
+    ],
+    [
+      'step-share',
+      'Copy and share the link',
+      'Copy the short link Linki gives you and share it. Visitors go straight to your destination through a plain 302 redirect, with no ad page or countdown.',
+    ],
+    [
+      'step-clicks',
+      'See how many people clicked',
+      'In the same browser you used to create the link, open [Your links](/links) and select the link. Its stats show daily clicks and daily unique visitors for free. QR scans are counted separately and are included in the total clicks. Bots and link previews, such as Zalo or Facebook previews, are not counted.',
+    ],
+    [
+      'step-qr',
+      'Get the QR code',
+      "Every Linki short link has a free QR code in SVG and PNG. Open linki.ing/qr/ followed by the short link's name and .svg or .png. For the name abc123, use linki.ing/qr/abc123.svg or linki.ing/qr/abc123.png. The QR code has no watermark and doesn't expire.",
+    ],
+    [
+      'step-preview',
+      'Check where a short link goes',
+      'Add + to the end of a Linki short link and open it. For example, open linki.ing/abc123+ to see where linki.ing/abc123 goes before visiting the destination.',
+    ],
+  ],
+  knowTitle: 'Good to know',
+  know: [
+    "Your list of links is saved by a cookie in this browser. The cookie lasts one year and renews every time you visit. If you clear it or switch browsers or devices, the list is hidden and can't be recovered, because there is no account. The short links themselves don't expire.",
+    "Linki doesn't offer custom domains or team accounts, and it doesn't record countries, referrers or device data. See [Linki vs Bitly](/vs/bitly) and [Linki vs TinyURL](/vs/tinyurl).",
+    "On the website, you can create 20 links an hour and 50 a day ([Terms](/terms)). Linki won't shorten gambling, adult, phishing, scam or malware sites, other short-link services, or bare IP addresses, and it turns off links that become unsafe ([Safety](/safety)).",
+  ],
+  faqTitle: 'Questions about shortening links',
+  faq: [
+    [
+      'How can I tell whether clicks came from Zalo or Facebook?',
+      'Make one short link per place and give each a different name, for example linki.ing/launchzalo and linki.ing/launchfb. Then compare their daily clicks.',
+    ],
+    [
+      'What happens to a link I already shared if I rename it?',
+      'The old name forwards to the new one. You can rename a link unless it already has more than 1,000 clicks.',
+    ],
+    [
+      "Why didn't a chat preview add a click?",
+      "Linki doesn't count bots or link previews from apps like Zalo and Facebook. It counts people opening the link.",
+    ],
+    [
+      'Can I make a short link from Claude, ChatGPT or Cursor?',
+      "Yes. Connect your assistant to https://linki.ing/mcp using the steps on [Connect an agent](/docs/mcp). Linki doesn't need an account.",
+    ],
+  ],
+  seeAlso:
+    'See also: <a href="/faq">FAQ</a> · <a href="/vs/bitly">Linki vs Bitly</a> · <a href="/vs/tinyurl">Linki vs TinyURL</a>',
+  cta: 'Make a short link →',
+  ctaHref: '/',
+};
+const SHORTEN_HOWTO_VI = {
+  h1: 'Cách rút gọn link miễn phí',
+  description:
+    'Hướng dẫn rút gọn link miễn phí bằng Linki, không cần đăng ký: tự đặt tên link, xem lượt click theo ngày, lấy mã QR và kiểm tra link dẫn đến đâu.',
+  shortLabel: 'Trả lời ngắn:',
+  short:
+    'Bạn mở Linki tại linki.ing/vi, dán đường link cần rút gọn rồi bấm Tạo link là xong. Linki miễn phí, không có gói trả phí và không yêu cầu tài khoản hay email. Sau khi gửi link, bạn quay lại Linki trên cùng trình duyệt để xem mỗi ngày có bao nhiêu lượt click và bao nhiêu người xem.',
+  stepsTitle: 'Các bước thực hiện',
+  steps: [
+    [
+      'step-create',
+      'Tạo link ngắn',
+      'Mở [linki.ing/vi](/vi) và dán địa chỉ gốc vào ô **Link đích**. Không dùng link đã rút gọn qua một dịch vụ khác. Muốn tự đặt tên thì làm bước 2, sau đó bấm **Tạo link**.',
+    ],
+    [
+      'step-name',
+      'Tự đặt tên cho link (không bắt buộc)',
+      'Khi tạo link, bạn có thể chọn phần nằm sau linki.ing/, chẳng hạn khuyenmai để có linki.ing/khuyenmai. Tên dùng chữ, số, dấu gạch ngang và dấu gạch dưới, hoàn toàn miễn phí. Bạn vẫn đổi tên được sau này, trừ khi link đã có hơn 1.000 lượt click. Tên cũ sẽ tự chuyển sang tên mới.',
+    ],
+    [
+      'step-share',
+      'Sao chép và gửi link',
+      'Sao chép link ngắn Linki vừa tạo rồi gửi qua Zalo, Facebook hoặc bất cứ nơi nào bạn muốn. Người bấm vào sẽ đến thẳng trang đích bằng chuyển hướng 302, không phải xem quảng cáo hay chờ đếm ngược.',
+    ],
+    [
+      'step-clicks',
+      'Xem link có bao nhiêu lượt click',
+      'Dùng đúng trình duyệt lúc tạo link, mở [Link của bạn](/links) rồi chọn link cần xem. Linki hiển thị miễn phí số lượt click và số người xem duy nhất theo từng ngày. Lượt quét QR được đếm riêng và đã nằm trong tổng lượt click. Bot và bản xem trước của Zalo, Facebook không được tính.',
+    ],
+    [
+      'step-qr',
+      'Lấy mã QR',
+      'Link ngắn nào trên Linki cũng có mã QR miễn phí ở hai định dạng SVG và PNG. Mở linki.ing/qr/ rồi thêm tên link ngắn và đuôi .svg hoặc .png. Ví dụ với tên abc123, dùng linki.ing/qr/abc123.svg hoặc linki.ing/qr/abc123.png. Mã QR không có watermark và không hết hạn.',
+    ],
+    [
+      'step-preview',
+      'Kiểm tra link dẫn đến đâu',
+      'Thêm dấu + vào cuối link ngắn của Linki rồi mở địa chỉ đó. Ví dụ, mở linki.ing/abc123+ để biết linki.ing/abc123 dẫn đến đâu trước khi truy cập.',
+    ],
+  ],
+  knowTitle: 'Lưu ý trước khi dùng',
+  know: [
+    'Danh sách link được lưu nhờ cookie trong trình duyệt bạn đang dùng. Cookie có hạn một năm và tự gia hạn mỗi lần bạn quay lại. Nếu xóa cookie, đổi trình duyệt hoặc chuyển sang máy khác, bạn sẽ không thấy danh sách nữa và không khôi phục được vì Linki không có tài khoản. Bản thân các link ngắn không hết hạn.',
+    'Linki chưa hỗ trợ tên miền riêng và tài khoản nhóm, cũng không ghi nhận quốc gia, nguồn truy cập hay thiết bị của người bấm link. Xem thêm [Linki và Bitly](/vi/vs/bitly) và [Linki và TinyURL](/vi/vs/tinyurl).',
+    'Trên website, bạn tạo được 20 link mỗi giờ và 50 link mỗi ngày ([Điều khoản sử dụng](/terms)). Linki không rút gọn trang cờ bạc, trang người lớn, trang lừa đảo, trang chứa mã độc, dịch vụ rút gọn link khác hoặc địa chỉ IP trần. Link nào trở nên không an toàn sẽ bị tắt ([An toàn](/vi/safety)).',
+  ],
+  faqTitle: 'Câu hỏi khi rút gọn link',
+  faq: [
+    [
+      'Làm sao phân biệt lượt click từ Zalo và từ Facebook?',
+      'Tạo cho mỗi nơi một link riêng với tên khác nhau, ví dụ linki.ing/khuyenmaizalo và linki.ing/khuyenmaifb, rồi so sánh số lượt click theo ngày của từng link.',
+    ],
+    [
+      'Đã gửi link rồi mà đổi tên thì sao?',
+      'Tên cũ tự chuyển sang tên mới. Bạn đổi tên được nếu link chưa có hơn 1.000 lượt click.',
+    ],
+    [
+      'Vì sao gửi link vào khung chat mà chưa thấy tăng lượt click?',
+      'Zalo, Facebook và các ứng dụng khác thường tự tạo bản xem trước cho link. Linki không tính những lần xem trước đó hay lượt truy cập của bot.',
+    ],
+    [
+      'Tạo link ngắn ngay trong Claude, ChatGPT hoặc Cursor được không?',
+      'Được. Kết nối trợ lý của bạn với https://linki.ing/mcp theo hướng dẫn ở trang [Connect an agent](/docs/mcp). Không cần tạo tài khoản Linki.',
+    ],
+  ],
+  seeAlso: 'Xem thêm: <a href="/vi/vs/bitly">Linki và Bitly</a> · <a href="/vi/vs/tinyurl">Linki và TinyURL</a>',
+  cta: 'Tạo link ngắn →',
+  ctaHref: '/vi',
+};
+
+function howToPlain(text) {
+  return String(text)
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/\[([^\]]+)\]\((\/[^)]*)\)/g, '$1');
+}
+
+function howToMarkup(text) {
+  return markup(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((\/[^)]*)\)/g, '<a href="$2">$1</a>');
+}
+
+function shortenHowToWebPage(origin, vi) {
+  const t = vi ? SHORTEN_HOWTO_VI : SHORTEN_HOWTO_EN;
+  const path = vi ? '/vi/how-to/rut-gon-link' : '/how-to/shorten-link';
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${origin}${path}#page`,
+    url: `${origin}${path}`,
+    name: `${t.h1} — ${SITE_NAME}`,
+    description: t.description,
+    inLanguage: vi ? 'vi' : 'en',
+    datePublished: HOWTO_DATE,
+    dateModified: HOWTO_DATE,
+    about: { '@id': `${origin}/#linki` },
+    isPartOf: { '@id': `${origin}/#website` },
+    mainEntity: { '@id': `${origin}${path}#howto` },
+  };
+}
+
+function shortenHowToLd(origin, vi) {
+  const t = vi ? SHORTEN_HOWTO_VI : SHORTEN_HOWTO_EN;
+  const path = vi ? '/vi/how-to/rut-gon-link' : '/how-to/shorten-link';
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'HowTo',
+    '@id': `${origin}${path}#howto`,
+    name: t.h1,
+    description: t.short,
+    inLanguage: vi ? 'vi' : 'en',
+    datePublished: HOWTO_DATE,
+    dateModified: HOWTO_DATE,
+    mainEntityOfPage: { '@id': `${origin}${path}#page` },
+    step: t.steps.map(([id, name, body], i) => ({
+      '@type': 'HowToStep',
+      position: i + 1,
+      name,
+      text: howToPlain(body),
+      url: `${origin}${path}#${id}`,
+    })),
+  };
+}
+
+async function shortenHowToPage(request, env, url, vi) {
+  const t = vi ? SHORTEN_HOWTO_VI : SHORTEN_HOWTO_EN;
+  const body = `<section class="doc">
+      <h1>${markup(t.h1)}</h1>
+      <p><strong>${markup(t.shortLabel)}</strong> ${markup(t.short)}</p>
+      <h2>${markup(t.stepsTitle)}</h2>
+      <ol>${t.steps.map(([id, name, step]) => `<li id="${id}"><strong>${markup(name)}.</strong> ${howToMarkup(step)}</li>`).join('')}</ol>
+      <h2>${markup(t.knowTitle)}</h2>
+      <ul>${t.know.map((item) => `<li>${howToMarkup(item)}</li>`).join('')}</ul>
+      <h2>${markup(t.faqTitle)}</h2>
+      ${t.faq.map(([q, a]) => `<h3>${markup(q)}</h3><p>${howToMarkup(a)}</p>`).join('\n      ')}
+      <p>${t.seeAlso}</p>
+      <p><a href="${t.ctaHref}">${markup(t.cta)}</a></p>
+    </section>`;
+  return page(t.h1, body, {
+    url,
+    request,
+    env,
+    owner: getOwner(request),
+    review: await reviewOn(request, env),
+    jsonLd: [shortenHowToWebPage(url.origin, vi), shortenHowToLd(url.origin, vi)],
   });
 }
 
@@ -3039,6 +3284,17 @@ const SEO = {
     locale: 'vi_VN',
     lang: 'vi',
   },
+  '/how-to/shorten-link': {
+    description: SHORTEN_HOWTO_EN.description,
+    hreflang: ['/how-to/shorten-link', '/vi/how-to/rut-gon-link'],
+    locale: 'en_US',
+  },
+  '/vi/how-to/rut-gon-link': {
+    description: SHORTEN_HOWTO_VI.description,
+    hreflang: ['/how-to/shorten-link', '/vi/how-to/rut-gon-link'],
+    locale: 'vi_VN',
+    lang: 'vi',
+  },
   '/privacy': {
     description:
       'What Linki stores when you create or click a short link: no account, no email, no raw IP addresses.',
@@ -3137,6 +3393,7 @@ const LANG_PAIRS = {
   '/report': '/vi/report',
   '/vs/bitly': '/vi/vs/bitly',
   '/vs/tinyurl': '/vi/vs/tinyurl',
+  '/how-to/shorten-link': '/vi/how-to/rut-gon-link',
 };
 const LANG_PAIRS_VI = Object.fromEntries(Object.entries(LANG_PAIRS).map(([en, vi]) => [vi, en]));
 
@@ -4531,8 +4788,9 @@ function jsonLdScripts(blocks, nonce) {
     .join('\n');
 }
 
-// One entity for the product and the organisation. The same graph is on / and /vi.
-// The description is the English line on both pages. featureList is the live English list.
+// One entity for the product and the organisation. / and /vi share those two
+// objects; each page then adds its own WebPage. The description is the English
+// line on both pages. featureList is the live English list.
 const LINKI_FEATURES = [
   'No sign-up or email',
   'Free custom short link names',
@@ -4542,7 +4800,7 @@ const LINKI_FEATURES = [
   'Works with Claude, ChatGPT and Cursor via MCP',
 ];
 
-function linkiGraph(origin) {
+function linkiGraph(origin, vi = false) {
   const id = `${origin}/#linki`;
   return {
     '@context': 'https://schema.org',
@@ -4574,6 +4832,16 @@ function linkiGraph(origin) {
         inLanguage: ['en', 'vi'],
         publisher: { '@id': id },
       },
+      {
+        '@type': 'WebPage',
+        '@id': vi ? `${origin}/vi#page` : `${origin}/#page`,
+        url: vi ? `${origin}/vi` : `${origin}/`,
+        name: vi ? VI_TITLE : HOME_TITLE,
+        inLanguage: vi ? 'vi' : 'en',
+        dateModified: vi ? '2026-12-14' : '2026-12-07',
+        about: { '@id': id },
+        isPartOf: { '@id': `${origin}/#website` },
+      },
     ],
   };
 }
@@ -4599,6 +4867,7 @@ function faqWebPage(origin) {
     url: `${origin}/faq`,
     name: FAQ_LD_NAME,
     inLanguage: 'en',
+    dateModified: HOWTO_DATE,
     about: { '@id': `${origin}/#linki` },
     isPartOf: { '@id': `${origin}/#website` },
   };
@@ -4614,7 +4883,7 @@ function vsBitlyWebPage(origin, vi) {
     url: `${origin}${path}`,
     name: vi ? `Linki và Bitly — ${SITE_NAME}` : `Linki vs Bitly — ${SITE_NAME}`,
     inLanguage: vi ? 'vi' : 'en',
-    dateModified: '2026-12-12',
+    dateModified: HOWTO_DATE,
     about: { '@id': `${origin}/#linki` },
     isPartOf: { '@id': `${origin}/#website` },
   };
@@ -4629,7 +4898,7 @@ function vsTinyurlWebPage(origin, vi) {
     url: `${origin}${path}`,
     name: vi ? `Linki và TinyURL — ${SITE_NAME}` : `Linki vs TinyURL — ${SITE_NAME}`,
     inLanguage: vi ? 'vi' : 'en',
-    dateModified: '2026-12-25',
+    dateModified: HOWTO_DATE,
     about: { '@id': `${origin}/#linki` },
     isPartOf: { '@id': `${origin}/#website` },
   };
