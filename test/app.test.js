@@ -477,6 +477,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /vs/tinyurl?',
       'Allow: /vi/vs/tinyurl$',
       'Allow: /vi/vs/tinyurl?',
+      'Allow: /how-to/shorten-link$',
+      'Allow: /how-to/shorten-link?',
+      'Allow: /vi/how-to/rut-gon-link$',
+      'Allow: /vi/how-to/rut-gon-link?',
       'Allow: /llms.txt$',
       'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
       'Allow: /sitemap.xml$',
@@ -527,6 +531,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
       'Allow: /vs/tinyurl?',
       'Allow: /vi/vs/tinyurl$',
       'Allow: /vi/vs/tinyurl?',
+      'Allow: /how-to/shorten-link$',
+      'Allow: /how-to/shorten-link?',
+      'Allow: /vi/how-to/rut-gon-link$',
+      'Allow: /vi/how-to/rut-gon-link?',
       'Allow: /llms.txt$',
       'Allow: /d0dadac8aba746f7a422451c61f0e769.txt$',
       'Allow: /sitemap.xml$',
@@ -595,6 +603,8 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
   assert.equal(robots.includes('/vi/vs/bitly'), true);
   assert.equal(robots.includes('/vs/tinyurl'), true);
   assert.equal(robots.includes('/vi/vs/tinyurl'), true);
+  assert.equal(robots.includes('/how-to/shorten-link'), true);
+  assert.equal(robots.includes('/vi/how-to/rut-gon-link'), true);
   assert.equal(robots.includes('Sitemap: https://linki.ing/sitemap.xml'), true);
 
   const cases = [
@@ -625,6 +635,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['GPTBot', '/vs/tinyurl?x=1', true],
     ['GPTBot', '/vi/vs/tinyurl', true],
     ['GPTBot', '/vi/vs/tinyurl?x=1', true],
+    ['GPTBot', '/how-to/shorten-link', true],
+    ['GPTBot', '/how-to/shorten-link?x=1', true],
+    ['GPTBot', '/vi/how-to/rut-gon-link', true],
+    ['GPTBot', '/vi/how-to/rut-gon-link?x=1', true],
     ['*', '/vi', true],
     ['*', '/faq', true],
     ['*', '/faq?x=1', true],
@@ -638,6 +652,10 @@ test('robots.txt lets preview crawlers read short links and a homepage query', a
     ['*', '/vs/tinyurl?x=1', true],
     ['*', '/vi/vs/tinyurl', true],
     ['*', '/vi/vs/tinyurl?x=1', true],
+    ['*', '/how-to/shorten-link', true],
+    ['*', '/how-to/shorten-link?x=1', true],
+    ['*', '/vi/how-to/rut-gon-link', true],
+    ['*', '/vi/how-to/rut-gon-link?x=1', true],
     ['Bingbot', '/vi', true],
     ['ClaudeBot', '/some-slug', false],
     ['meta-externalagent', '/r2-vn', false],
@@ -871,6 +889,8 @@ test('http becomes https, and a trailing slash is removed, before routing', asyn
     ['/vi/vs/bitly/', '/vi/vs/bitly'],
     ['/vs/tinyurl/', '/vs/tinyurl'],
     ['/vi/vs/tinyurl/', '/vi/vs/tinyurl'],
+    ['/how-to/shorten-link/', '/how-to/shorten-link'],
+    ['/vi/how-to/rut-gon-link/', '/vi/how-to/rut-gon-link'],
   ];
   for (const [path, location] of slashed) {
     const res = await request(path);
@@ -968,8 +988,11 @@ test('the home page no longer shows the definition, and keeps the share data', a
   const graph = ldBlocks(html).flatMap((block) => block['@graph'] || []);
   assert.deepEqual(
     graph.map((node) => node['@type']),
-    [['Organization', 'SoftwareApplication'], 'WebSite']
+    [['Organization', 'SoftwareApplication'], 'WebSite', 'WebPage']
   );
+  assert.equal(graph[2].url, 'https://linki.test/');
+  assert.equal(graph[2].dateModified, '2026-12-07');
+  assert.equal(graph[2].inLanguage, 'en');
   const app = graph[0];
   assert.equal(app.name, 'Linki');
   assert.equal(app['@id'], 'https://linki.test/#linki');
@@ -1077,8 +1100,11 @@ test('the FAQ is its own page, and the Vietnamese home carries the same answers 
   const viGraph = ldBlocks(viHtml).flatMap((block) => block['@graph'] || []);
   assert.deepEqual(
     viGraph.map((node) => node['@type']),
-    [['Organization', 'SoftwareApplication'], 'WebSite']
+    [['Organization', 'SoftwareApplication'], 'WebSite', 'WebPage']
   );
+  assert.equal(viGraph[2].url, 'https://linki.test/vi');
+  assert.equal(viGraph[2].dateModified, '2026-12-14');
+  assert.equal(viGraph[2].inLanguage, 'vi');
   const app = viGraph[0];
   assert.deepEqual(app.inLanguage, ['en', 'vi']);
   assert.equal(app['@id'], 'https://linki.test/#linki');
@@ -1097,6 +1123,8 @@ test('public pages have their own title, description and canonical URL', async (
     ['/', 'Linki – free link shortener with custom names', 'Free click stats, free custom names'],
     ['/vi', 'Linki – rút gọn và đặt tên link miễn phí', 'tự đặt tên link'],
     ['/faq', 'Linki – free link shortener, no sign-up: FAQ', 'links that do not expire'],
+    ['/how-to/shorten-link', 'How to shorten a link for free — Linki', 'Pick a custom name'],
+    ['/vi/how-to/rut-gon-link', 'Cách rút gọn link miễn phí — Linki', 'tự đặt tên link'],
     ['/privacy', 'Privacy — Linki', 'no raw IP addresses'],
     ['/terms', 'Terms — Linki', 'provided as is'],
     ['/support', 'Support — Linki', 'no email support'],
@@ -1130,7 +1158,7 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
   assert.match(text, /Tiếng Việt: Linki \(linki\.ing\) – rút gọn link miễn phí, không cần đăng ký\./);
   assert.match(text, /Open source \(MIT\): https:\/\/github.com\/kiethuynhvn333\/linki/);
   assert.match(text, /https:\/\/linki\.ing\/faq/);
-  assert.match(text, /- \[Linki vs Bitly\]\(https:\/\/linki\.ing\/vs\/bitly\): how Linki compares with Bitly Free and Bitly Core\n- \[Linki và Bitly\]\(https:\/\/linki\.ing\/vi\/vs\/bitly\): so sánh Linki với Bitly Free và Bitly Core\n- \[Linki vs TinyURL\]\(https:\/\/linki\.ing\/vs\/tinyurl\): how Linki compares with TinyURL Free and TinyURL Pro\n- \[Linki và TinyURL\]\(https:\/\/linki\.ing\/vi\/vs\/tinyurl\): so sánh Linki với TinyURL Free và TinyURL Pro/);
+  assert.match(text, /- \[Linki vs Bitly\]\(https:\/\/linki\.ing\/vs\/bitly\): how Linki compares with Bitly Free and Bitly Core\n- \[Linki và Bitly\]\(https:\/\/linki\.ing\/vi\/vs\/bitly\): so sánh Linki với Bitly Free và Bitly Core\n- \[Linki vs TinyURL\]\(https:\/\/linki\.ing\/vs\/tinyurl\): how Linki compares with TinyURL Free and TinyURL Pro\n- \[Linki và TinyURL\]\(https:\/\/linki\.ing\/vi\/vs\/tinyurl\): so sánh Linki với TinyURL Free và TinyURL Pro\n- \[How to shorten a link\]\(https:\/\/linki\.ing\/how-to\/shorten-link\): step-by-step guide to making a short link, choosing a name, viewing clicks and getting a QR code\n- \[Cách rút gọn link\]\(https:\/\/linki\.ing\/vi\/how-to\/rut-gon-link\): hướng dẫn từng bước tạo link ngắn, tự đặt tên, xem lượt click và lấy mã QR/);
   assert.match(text, /renews on every visit/);
   assert.match(text, /Short links never expire/);
 
@@ -1153,22 +1181,27 @@ test('llms.txt and sitemap.xml list the public pages, including the comparison',
     'https://linki.ing/vi/vs/bitly',
     'https://linki.ing/vs/tinyurl',
     'https://linki.ing/vi/vs/tinyurl',
+    'https://linki.ing/how-to/shorten-link',
+    'https://linki.ing/vi/how-to/rut-gon-link',
   ]);
   assert.equal((xml.match(/<url>/g) || []).length, locs.length);
-  assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 24);
+  assert.equal((xml.match(/hreflang="(?:en|vi|x-default)"/g) || []).length, 30);
   assert.match(xml, /hreflang="x-default" href="https:\/\/linki\.ing\/vs\/bitly"/);
   assert.match(xml, /hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"/);
+  assert.match(xml, /hreflang="x-default" href="https:\/\/linki\.ing\/how-to\/shorten-link"/);
   assert.match(text, /https:\/\/linki\.ing\/safety/);
   const lastmod = Object.fromEntries(
     [...xml.matchAll(/<loc>(.*?)<\/loc><lastmod>(.*?)<\/lastmod>/g)].map((m) => [m[1], m[2]])
   );
   assert.equal(lastmod['https://linki.ing/'], '2026-12-07');
   assert.equal(lastmod['https://linki.ing/vi'], '2026-12-14');
-  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-14');
-  assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-12');
-  assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-12');
-  assert.equal(lastmod['https://linki.ing/vs/tinyurl'], '2026-12-25');
-  assert.equal(lastmod['https://linki.ing/vi/vs/tinyurl'], '2026-12-25');
+  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vs/tinyurl'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vi/vs/tinyurl'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/how-to/shorten-link'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vi/how-to/rut-gon-link'], '2026-12-30');
   assert.equal(lastmod['https://linki.ing/terms'], '2026-12-08');
   assert.equal(xml.includes('llms.txt'), false);
   assert.match(text, /- \[Terms\]\(https:\/\/linki\.ing\/terms\): how you can use Linki/);
@@ -1248,7 +1281,7 @@ test('the new FAQ answers, comparison JSON-LD, llms.txt lines and sitemap dates'
     assert.equal(webPage.url, `https://linki.test${path}`, path);
     assert.equal(webPage.name, name, path);
     assert.equal(webPage.inLanguage, lang, path);
-    assert.equal(webPage.dateModified, '2026-12-12', path);
+    assert.equal(webPage.dateModified, '2026-12-30', path);
     assert.equal(webPage.about['@id'], 'https://linki.test/#linki', path);
     assert.equal(webPage.isPartOf['@id'], 'https://linki.test/#website', path);
   }
@@ -1267,12 +1300,12 @@ test('the new FAQ answers, comparison JSON-LD, llms.txt lines and sitemap dates'
   const lastmod = Object.fromEntries(
     [...xml.matchAll(/<loc>(.*?)<\/loc><lastmod>(.*?)<\/lastmod>/g)].map((m) => [m[1], m[2]])
   );
-  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-14');
+  assert.equal(lastmod['https://linki.ing/faq'], '2026-12-30');
   assert.equal(lastmod['https://linki.ing/vi'], '2026-12-14');
-  assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-12');
-  assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-12');
-  assert.equal(lastmod['https://linki.ing/vs/tinyurl'], '2026-12-25');
-  assert.equal(lastmod['https://linki.ing/vi/vs/tinyurl'], '2026-12-25');
+  assert.equal(lastmod['https://linki.ing/vs/bitly'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vi/vs/bitly'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vs/tinyurl'], '2026-12-30');
+  assert.equal(lastmod['https://linki.ing/vi/vs/tinyurl'], '2026-12-30');
   assert.equal(lastmod['https://linki.ing/'], '2026-12-07');
   assert.equal(xml.includes('/llms.txt'), false);
 });
@@ -1403,7 +1436,7 @@ test('the Linki vs TinyURL pages are indexable in both languages', async () => {
   assert.equal(enLd[0].url, 'https://linki.test/vs/tinyurl');
   assert.equal(enLd[0].name, 'Linki vs TinyURL — Linki (linki.ing)');
   assert.equal(enLd[0].inLanguage, 'en');
-  assert.equal(enLd[0].dateModified, '2026-12-25');
+  assert.equal(enLd[0].dateModified, '2026-12-30');
   assert.equal(enLd[0].about['@id'], 'https://linki.test/#linki');
   assert.equal(enLd[0].isPartOf['@id'], 'https://linki.test/#website');
   assert.match(enHtml, /<strong>Short answer:<\/strong> Linki and TinyURL both let you make a short link without an account\./);
@@ -1462,7 +1495,7 @@ test('the Linki vs TinyURL pages are indexable in both languages', async () => {
   assert.equal(viLd[0].url, 'https://linki.test/vi/vs/tinyurl');
   assert.equal(viLd[0].name, 'Linki và TinyURL — Linki (linki.ing)');
   assert.equal(viLd[0].inLanguage, 'vi');
-  assert.equal(viLd[0].dateModified, '2026-12-25');
+  assert.equal(viLd[0].dateModified, '2026-12-30');
   assert.equal(viLd[0].about['@id'], 'https://linki.test/#linki');
   assert.equal(viLd[0].isPartOf['@id'], 'https://linki.test/#website');
   assert.match(viHtml, /<strong>Trả lời ngắn:<\/strong> Cả Linki và TinyURL đều cho tạo link ngắn mà không cần tài khoản\./);
@@ -1506,11 +1539,11 @@ test('the Linki vs TinyURL pages are indexable in both languages', async () => {
   const xml = await (await request('/sitemap.xml')).text();
   assert.match(
     xml,
-    /<url><loc>https:\/\/linki\.ing\/vs\/tinyurl<\/loc><lastmod>2026-12-25<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"\/><\/url>/
+    /<url><loc>https:\/\/linki\.ing\/vs\/tinyurl<\/loc><lastmod>2026-12-30<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"\/><\/url>/
   );
   assert.match(
     xml,
-    /<url><loc>https:\/\/linki\.ing\/vi\/vs\/tinyurl<\/loc><lastmod>2026-12-25<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"\/><\/url>/
+    /<url><loc>https:\/\/linki\.ing\/vi\/vs\/tinyurl<\/loc><lastmod>2026-12-30<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/vs\/tinyurl"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/vs\/tinyurl"\/><\/url>/
   );
 
   const llms = await (await request('/llms.txt')).text();
@@ -1548,6 +1581,207 @@ test('the Linki vs TinyURL pages are indexable in both languages', async () => {
   assert.equal(viHome.includes('/vi/vs/tinyurl'), false);
 });
 
+test('the how-to guide pages are indexable in both languages', async () => {
+  const ship = '2026-12-30';
+  const en = await request('/how-to/shorten-link');
+  assert.equal(en.status, 200);
+  const enHtml = await en.text();
+  assert.match(enHtml, /<html lang="en">/);
+  assert.match(enHtml, /<main class="panel"><section class="doc">/);
+  assert.match(enHtml, /<h1>How to shorten a link for free<\/h1>/);
+  assert.match(enHtml, /<title>How to shorten a link for free — Linki<\/title>/);
+  assert.match(
+    enHtml,
+    /<meta name="description" content="Shorten a link for free with Linki, no sign-up. Pick a custom name, see daily clicks and unique visitors, get a QR code, and check where a short link goes.">/
+  );
+  assert.match(enHtml, /<link rel="canonical" href="https:\/\/linki\.test\/how-to\/shorten-link">/);
+  assert.match(enHtml, /<link rel="alternate" hreflang="en" href="https:\/\/linki\.test\/how-to\/shorten-link">/);
+  assert.match(enHtml, /<link rel="alternate" hreflang="vi" href="https:\/\/linki\.test\/vi\/how-to\/rut-gon-link">/);
+  assert.match(enHtml, /<link rel="alternate" hreflang="x-default" href="https:\/\/linki\.test\/how-to\/shorten-link">/);
+  assert.match(enHtml, /property="og:type" content="website"/);
+  assert.match(enHtml, /property="og:site_name" content="Linki \(linki\.ing\)"/);
+  assert.match(enHtml, /property="og:locale" content="en_US"/);
+  assert.match(enHtml, /property="og:title" content="How to shorten a link for free — Linki"/);
+  assert.match(enHtml, /property="og:url" content="https:\/\/linki\.test\/how-to\/shorten-link"/);
+  assert.match(enHtml, /property="og:image" content="https:\/\/linki\.test\/og\.png"/);
+  assert.match(enHtml, /name="twitter:card" content="summary_large_image"/);
+  assert.match(enHtml, /name="twitter:title" content="How to shorten a link for free — Linki"/);
+  assert.doesNotMatch(enHtml, /name="robots"/);
+  assert.equal(enHtml.includes('FAQPage'), false);
+  const enLd = ldBlocks(enHtml);
+  assert.deepEqual(enLd.map((block) => block['@type']), ['WebPage', 'HowTo']);
+  assert.equal(enLd[0]['@context'], 'https://schema.org');
+  assert.equal(enLd[0]['@id'], 'https://linki.test/how-to/shorten-link#page');
+  assert.equal(enLd[0].url, 'https://linki.test/how-to/shorten-link');
+  assert.equal(enLd[0].name, 'How to shorten a link for free — Linki (linki.ing)');
+  assert.equal(enLd[0].inLanguage, 'en');
+  assert.equal(enLd[0].datePublished, ship);
+  assert.equal(enLd[0].dateModified, ship);
+  assert.equal(enLd[0].about['@id'], 'https://linki.test/#linki');
+  assert.equal(enLd[0].isPartOf['@id'], 'https://linki.test/#website');
+  assert.equal(enLd[0].mainEntity['@id'], 'https://linki.test/how-to/shorten-link#howto');
+  assert.equal(enLd[1]['@id'], 'https://linki.test/how-to/shorten-link#howto');
+  assert.equal(enLd[1].name, 'How to shorten a link for free');
+  assert.equal(enLd[1].inLanguage, 'en');
+  assert.equal(enLd[1].datePublished, ship);
+  assert.equal(enLd[1].dateModified, ship);
+  assert.equal(enLd[1].step.length, 6);
+  assert.equal(enLd[1].step[0].name, 'Make a short link');
+  assert.equal(
+    enLd[1].step[0].text,
+    'Open linki.ing and paste the address into Destination URL. Use the original address, not another short-link service. Choose a custom name if you want one (step 2), then press Create link.'
+  );
+  assert.equal(enLd[1].step[0].url, 'https://linki.test/how-to/shorten-link#step-create');
+  assert.equal(enLd[1].step[5].url, 'https://linki.test/how-to/shorten-link#step-preview');
+  const enNonce = en.headers.get('Content-Security-Policy').match(/'nonce-([A-Za-z0-9_-]+)'/)[1];
+  for (const tag of enHtml.match(/<script[^>]*application\/ld\+json[^>]*>/g)) {
+    assert.ok(tag.includes(`nonce="${enNonce}"`), tag);
+  }
+  assert.match(enHtml, /<strong>Short answer:<\/strong> To shorten a link for free, open Linki at linki\.ing/);
+  assert.match(enHtml, /<h2>Steps<\/h2>/);
+  assert.match(enHtml, /<li id="step-create"><strong>Make a short link\.<\/strong> Open <a href="\/">linki\.ing<\/a> and paste the address into <strong>Destination URL<\/strong>/);
+  assert.match(enHtml, /<li id="step-name"><strong>Choose a custom name \(optional\)\.<\/strong>/);
+  assert.match(enHtml, /<li id="step-share"><strong>Copy and share the link\.<\/strong>/);
+  assert.match(enHtml, /<li id="step-clicks"><strong>See how many people clicked\.<\/strong>[\s\S]*<a href="\/links">Your links<\/a>/);
+  assert.match(enHtml, /<li id="step-qr"><strong>Get the QR code\.<\/strong>/);
+  assert.match(enHtml, /<li id="step-preview"><strong>Check where a short link goes\.<\/strong>/);
+  assert.match(enHtml, /<h2>Good to know<\/h2>/);
+  assert.match(enHtml, /See <a href="\/vs\/bitly">Linki vs Bitly<\/a> and <a href="\/vs\/tinyurl">Linki vs TinyURL<\/a>/);
+  assert.match(enHtml, /<h2>Questions about shortening links<\/h2>/);
+  assert.match(enHtml, /<h3>How can I tell whether clicks came from Zalo or Facebook\?<\/h3>/);
+  assert.match(enHtml, /<a href="\/docs\/mcp">Connect an agent<\/a>/);
+  assert.match(enHtml, /See also: <a href="\/faq">FAQ<\/a> · <a href="\/vs\/bitly">Linki vs Bitly<\/a> · <a href="\/vs\/tinyurl">Linki vs TinyURL<\/a>/);
+  assert.match(enHtml, /<a href="\/">Make a short link →<\/a>/);
+  assert.match(enHtml, /<a href="\/vi\/how-to\/rut-gon-link">Tiếng Việt<\/a>/);
+  assert.doesNotMatch(enHtml, /<main[\s\S]*<time/);
+
+  const vi = await request('/vi/how-to/rut-gon-link');
+  assert.equal(vi.status, 200);
+  const viHtml = await vi.text();
+  assert.match(viHtml, /<html lang="vi">/);
+  assert.match(viHtml, /<main class="panel"><section class="doc">/);
+  assert.match(viHtml, /<h1>Cách rút gọn link miễn phí<\/h1>/);
+  assert.match(viHtml, /<title>Cách rút gọn link miễn phí — Linki<\/title>/);
+  assert.match(
+    viHtml,
+    /<meta name="description" content="Hướng dẫn rút gọn link miễn phí bằng Linki, không cần đăng ký: tự đặt tên link, xem lượt click theo ngày, lấy mã QR và kiểm tra link dẫn đến đâu.">/
+  );
+  assert.match(viHtml, /<link rel="canonical" href="https:\/\/linki\.test\/vi\/how-to\/rut-gon-link">/);
+  assert.match(viHtml, /hreflang="en" href="https:\/\/linki\.test\/how-to\/shorten-link"/);
+  assert.match(viHtml, /hreflang="vi" href="https:\/\/linki\.test\/vi\/how-to\/rut-gon-link"/);
+  assert.match(viHtml, /hreflang="x-default" href="https:\/\/linki\.test\/how-to\/shorten-link"/);
+  assert.match(viHtml, /property="og:locale" content="vi_VN"/);
+  assert.match(viHtml, /property="og:title" content="Cách rút gọn link miễn phí — Linki"/);
+  assert.match(viHtml, /property="og:url" content="https:\/\/linki\.test\/vi\/how-to\/rut-gon-link"/);
+  assert.doesNotMatch(viHtml, /name="robots"/);
+  assert.equal(viHtml.includes('FAQPage'), false);
+  const viLd = ldBlocks(viHtml);
+  assert.deepEqual(viLd.map((block) => block['@type']), ['WebPage', 'HowTo']);
+  assert.equal(viLd[0]['@id'], 'https://linki.test/vi/how-to/rut-gon-link#page');
+  assert.equal(viLd[0].url, 'https://linki.test/vi/how-to/rut-gon-link');
+  assert.equal(viLd[0].name, 'Cách rút gọn link miễn phí — Linki (linki.ing)');
+  assert.equal(viLd[0].inLanguage, 'vi');
+  assert.equal(viLd[0].datePublished, ship);
+  assert.equal(viLd[0].dateModified, ship);
+  assert.equal(viLd[1].step.length, 6);
+  assert.equal(viLd[1].step[0].name, 'Tạo link ngắn');
+  assert.equal(
+    viLd[1].step[0].text,
+    'Mở linki.ing/vi và dán địa chỉ gốc vào ô Link đích. Không dùng link đã rút gọn qua một dịch vụ khác. Muốn tự đặt tên thì làm bước 2, sau đó bấm Tạo link.'
+  );
+  const viNonce = vi.headers.get('Content-Security-Policy').match(/'nonce-([A-Za-z0-9_-]+)'/)[1];
+  for (const tag of viHtml.match(/<script[^>]*application\/ld\+json[^>]*>/g)) {
+    assert.ok(tag.includes(`nonce="${viNonce}"`), tag);
+  }
+  assert.match(viHtml, /<strong>Trả lời ngắn:<\/strong> Bạn mở Linki tại linki\.ing\/vi/);
+  assert.match(viHtml, /<h2>Các bước thực hiện<\/h2>/);
+  assert.match(viHtml, /<li id="step-create"><strong>Tạo link ngắn\.<\/strong> Mở <a href="\/vi">linki\.ing\/vi<\/a>/);
+  assert.match(viHtml, /<h2>Lưu ý trước khi dùng<\/h2>/);
+  assert.match(viHtml, /<h2>Câu hỏi khi rút gọn link<\/h2>/);
+  assert.match(viHtml, /Xem thêm: <a href="\/vi\/vs\/bitly">Linki và Bitly<\/a> · <a href="\/vi\/vs\/tinyurl">Linki và TinyURL<\/a>/);
+  assert.match(viHtml, /<a href="\/vi">Tạo link ngắn →<\/a>/);
+  assert.match(viHtml, /<a href="\/how-to\/shorten-link">English<\/a>/);
+
+  const queried = await (await request('/how-to/shorten-link?x=1')).text();
+  assert.match(queried, /name="robots" content="noindex"/);
+  assert.match(queried, /<link rel="canonical" href="https:\/\/linki\.test\/how-to\/shorten-link">/);
+
+  const robots = await (await request('/robots.txt')).text();
+  for (const line of [
+    'Allow: /how-to/shorten-link$',
+    'Allow: /how-to/shorten-link?',
+    'Allow: /vi/how-to/rut-gon-link$',
+    'Allow: /vi/how-to/rut-gon-link?',
+  ]) {
+    assert.equal(robots.split(line).length - 1, 2, line);
+  }
+  assert.equal(robotsAllows(robots, '*', '/how-to/shorten-link'), true);
+  assert.equal(robotsAllows(robots, '*', '/how-to/shorten-link?x=1'), true);
+  assert.equal(robotsAllows(robots, '*', '/vi/how-to/rut-gon-link'), true);
+  assert.equal(robotsAllows(robots, '*', '/vi/how-to/rut-gon-link?x=1'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/how-to/shorten-link'), true);
+  assert.equal(robotsAllows(robots, 'GPTBot', '/vi/how-to/rut-gon-link'), true);
+
+  const xml = await (await request('/sitemap.xml')).text();
+  assert.match(
+    xml,
+    /<url><loc>https:\/\/linki\.ing\/how-to\/shorten-link<\/loc><lastmod>2026-12-30<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/how-to\/shorten-link"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/how-to\/rut-gon-link"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/how-to\/shorten-link"\/><\/url>/
+  );
+  assert.match(
+    xml,
+    /<url><loc>https:\/\/linki\.ing\/vi\/how-to\/rut-gon-link<\/loc><lastmod>2026-12-30<\/lastmod>\s*<xhtml:link rel="alternate" hreflang="en" href="https:\/\/linki\.ing\/how-to\/shorten-link"\/>\s*<xhtml:link rel="alternate" hreflang="vi" href="https:\/\/linki\.ing\/vi\/how-to\/rut-gon-link"\/>\s*<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/linki\.ing\/how-to\/shorten-link"\/><\/url>/
+  );
+
+  const llms = await (await request('/llms.txt')).text();
+  const pages = llms.slice(llms.indexOf('## Pages'));
+  assert.match(pages, /- \[How to shorten a link\]\(https:\/\/linki\.ing\/how-to\/shorten-link\): step-by-step guide to making a short link, choosing a name, viewing clicks and getting a QR code/);
+  assert.match(pages, /- \[Cách rút gọn link\]\(https:\/\/linki\.ing\/vi\/how-to\/rut-gon-link\): hướng dẫn từng bước tạo link ngắn, tự đặt tên, xem lượt click và lấy mã QR/);
+  assert.ok(pages.indexOf('Linki và TinyURL') < pages.indexOf('How to shorten a link'));
+  assert.ok(pages.indexOf('How to shorten a link') < pages.indexOf('Cách rút gọn link'));
+  assert.ok(pages.indexOf('Cách rút gọn link') < pages.indexOf('Trang chủ (Tiếng Việt)'));
+
+  const faq = await (await request('/faq')).text();
+  assert.match(
+    faq,
+    /What is Linki\?<\/h2><p>Linki is a free URL shortener at linki\.ing\.[\s\S]*?<\/p><p>New to Linki\? <a href="\/how-to\/shorten-link">How to shorten a link, step by step<\/a><\/p>/
+  );
+  assert.equal((faq.match(/<a href="\/how-to\/shorten-link">How to shorten a link, step by step<\/a>/g) || []).length, 1);
+  const faqPage = ldBlocks(faq).find((block) => block['@type'] === 'WebPage');
+  assert.equal(faqPage.dateModified, ship);
+  assert.equal(faqPage.url, 'https://linki.test/faq');
+
+  for (const path of ['/vs/bitly', '/vs/tinyurl']) {
+    const html = await (await request(path)).text();
+    assert.equal((html.match(/<a href="\/how-to\/shorten-link">How to shorten a link, step by step<\/a>/g) || []).length, 1, path);
+    assert.match(html, /<p><a href="\/how-to\/shorten-link">How to shorten a link, step by step<\/a><\/p>\s*<p><a href="\/">Make a short link →<\/a><\/p>/);
+  }
+  for (const path of ['/vi/vs/bitly', '/vi/vs/tinyurl']) {
+    const html = await (await request(path)).text();
+    assert.equal((html.match(/<a href="\/vi\/how-to\/rut-gon-link">Xem hướng dẫn rút gọn link từng bước<\/a>/g) || []).length, 1, path);
+    assert.match(html, /<p><a href="\/vi\/how-to\/rut-gon-link">Xem hướng dẫn rút gọn link từng bước<\/a><\/p>\s*<p><a href="\/vi">Tạo link ngắn →<\/a><\/p>/);
+  }
+
+  const home = await (await request('/')).text();
+  assert.equal(home.includes('/how-to/shorten-link'), false);
+  assert.equal(home.includes('/vi/how-to/rut-gon-link'), false);
+  const homePage = ldBlocks(home).flatMap((block) => block['@graph'] || []).find((node) => node['@type'] === 'WebPage');
+  assert.equal(homePage['@id'], 'https://linki.test/#page');
+  assert.equal(homePage.url, 'https://linki.test/');
+  assert.equal(homePage.name, 'Linki – free link shortener with custom names');
+  assert.equal(homePage.dateModified, '2026-12-07');
+  assert.doesNotMatch(home, /<main[\s\S]*<time/);
+
+  const viHome = await (await request('/vi')).text();
+  assert.equal(viHome.includes('/how-to/shorten-link'), false);
+  assert.equal(viHome.includes('/vi/how-to/rut-gon-link'), false);
+  const viHomePage = ldBlocks(viHome).flatMap((block) => block['@graph'] || []).find((node) => node['@type'] === 'WebPage');
+  assert.equal(viHomePage['@id'], 'https://linki.test/vi#page');
+  assert.equal(viHomePage.url, 'https://linki.test/vi');
+  assert.equal(viHomePage.name, 'Linki – rút gọn và đặt tên link miễn phí');
+  assert.equal(viHomePage.dateModified, '2026-12-14');
+  assert.equal(viHome.includes('New to Linki?'), false);
+});
+
 test('the domain stays in hidden name signals and leaves the tab title', async () => {
   const enLine = 'Linki (linki.ing) – free link shortener, no sign-up';
   const viLine = 'Linki (linki.ing) – rút gọn link miễn phí, không cần đăng ký';
@@ -1565,6 +1799,8 @@ test('the domain stays in hidden name signals and leaves the tab title', async (
     ['/vi/vs/bitly', 'Linki và Bitly — Linki', `${viLine}. So sánh Linki với Bitly Free và Bitly Core.`],
     ['/vs/tinyurl', 'Linki vs TinyURL — Linki', `${enLine}. How Linki compares with TinyURL Free and TinyURL Pro.`],
     ['/vi/vs/tinyurl', 'Linki và TinyURL — Linki', `${viLine}. So sánh Linki với TinyURL Free và TinyURL Pro.`],
+    ['/how-to/shorten-link', 'How to shorten a link for free — Linki', 'Shorten a link for free with Linki, no sign-up'],
+    ['/vi/how-to/rut-gon-link', 'Cách rút gọn link miễn phí — Linki', 'Hướng dẫn rút gọn link miễn phí bằng Linki'],
   ];
   for (const [path, title, description] of pages) {
     const html = await (await request(path)).text();
